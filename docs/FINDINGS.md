@@ -4,6 +4,9 @@ Every early number this project produced was wrong, and never for an
 interesting reason. None of these were subtle bugs in the networking code. All
 of them would have produced a clean, confident, wrong report.
 
+<!-- nav -->
+<sub>[← README](../README.md) &nbsp;·&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;·&nbsp; [Protocol](PROTOCOL.md) &nbsp;·&nbsp; [Benchmarks](BENCHMARKS.md) &nbsp;·&nbsp; Findings &nbsp;·&nbsp; [Security](SECURITY.md) &nbsp;·&nbsp; [Running](RUNNING.md)</sub>
+
 They are written down because catching them was the most valuable work in the
 project, and because the fixes are cheap once you know to look.
 

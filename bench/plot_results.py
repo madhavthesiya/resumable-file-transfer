@@ -26,7 +26,26 @@ PAD_L, PAD_R, PAD_T, PAD_B = 92, 28, 54, 76
 
 # Colour-blind-safe, and legible when the PDF is printed in greyscale because
 # each series also differs in dash pattern and marker.
+# Figures are drawn once, in light colours, then recoloured for dark mode on
+# the way out. Keeping the drawing code free of theme lookups is why the two
+# variants can never drift apart.
+DARK = {
+    "#ffffff": "#0d1117",   # canvas            -> GitHub dark canvas
+    "#111827": "#e6edf3",   # title
+    "#6b7280": "#8b949e",   # subtitle, labels
+    "#e5e7eb": "#21262d",   # gridlines
+    "#374151": "#c9d1d9",   # axes, axis titles
+    "#4b5563": "#8b949e",   # tick labels
+    "#1f5fbf": "#58a6ff",   # series 1
+    "#d1600f": "#f0883e",   # series 2
+    "#0f8a5f": "#3fb950",   # series 3
+    "#7b3fbf": "#bc8cff",   # series 4
+    "#b01e53": "#ff7b72",   # series 5
+}
+
 PALETTE = ["#1f5fbf", "#d1600f", "#0f8a5f", "#7b3fbf", "#b01e53"]
+DARK_MODE = False           # set by __main__
+
 DASHES = ["", "7,4", "2,3", "10,3,2,3", "5,2"]
 
 
@@ -226,7 +245,7 @@ def line_chart(path, title, subtitle, xlabel, ylabel, series, xcats, logy=False)
     xticks = [(i, c) for i, c in enumerate(xcats)]
     svg = frame(title, subtitle, xlabel, ylabel, "\n".join(body), xticks, yticks,
                 x0, x1, y0, y1, legend)
-    write(path, svg)
+    write(themed(path), svg)
 
 
 def bar_chart(path, title, subtitle, xlabel, ylabel, series, xcats, logy=False):
@@ -273,10 +292,21 @@ def bar_chart(path, title, subtitle, xlabel, ylabel, series, xcats, logy=False):
     xticks = [(i, c) for i, c in enumerate(xcats)]
     svg = frame(title, subtitle, xlabel, ylabel, "\n".join(body), xticks, yticks,
                 x0, x1, y0, y1, legend)
-    write(path, svg)
+    write(themed(path), svg)
+
+
+def themed(path):
+    """Dark figures get a -dark suffix; the README's <picture> picks one."""
+    if DARK_MODE:
+        root, ext = os.path.splitext(path)
+        return root + "-dark" + ext
+    return path
 
 
 def write(path, svg):
+    if DARK_MODE:
+        for _light, _dark in DARK.items():
+            svg = svg.replace(_light, _dark)
     with open(path, "w", newline="\n", encoding="utf-8") as fh:
         fh.write(svg)
     print("  %s" % os.path.basename(path))
@@ -544,5 +574,11 @@ def main_dist():
 
 
 if __name__ == "__main__":
-    main()
-    main_dist()
+    # Every figure is emitted twice. GitHub picks one through <picture>, so a
+    # chart never arrives as a white rectangle on a dark page.
+    for _dark in (False, True):
+        DARK_MODE = _dark
+        globals()["DARK_MODE"] = _dark
+        print("\n--- %s theme ---" % ("dark" if _dark else "light"))
+        main()
+        main_dist()

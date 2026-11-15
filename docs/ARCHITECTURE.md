@@ -4,6 +4,9 @@ This document records the decisions that had real alternatives, and why each
 one went the way it did. Decisions with no alternative worth discussing are
 left to the code.
 
+<!-- nav -->
+<sub>[← README](../README.md) &nbsp;·&nbsp; Architecture &nbsp;·&nbsp; [Protocol](PROTOCOL.md) &nbsp;·&nbsp; [Benchmarks](BENCHMARKS.md) &nbsp;·&nbsp; [Findings](FINDINGS.md) &nbsp;·&nbsp; [Security](SECURITY.md) &nbsp;·&nbsp; [Running](RUNNING.md)</sub>
+
 ---
 
 ## 1. The topic table is built before `listen()` and never mutated

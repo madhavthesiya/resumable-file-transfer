@@ -4,6 +4,9 @@ This is a benchmark subject and a teaching system, not a hardened service. The
 honest position is written down here rather than left implied, because "it was
 only a course project" is not a threat model.
 
+<!-- nav -->
+<sub>[← README](../README.md) &nbsp;·&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;·&nbsp; [Protocol](PROTOCOL.md) &nbsp;·&nbsp; [Benchmarks](BENCHMARKS.md) &nbsp;·&nbsp; [Findings](FINDINGS.md) &nbsp;·&nbsp; Security &nbsp;·&nbsp; [Running](RUNNING.md)</sub>
+
 ---
 
 ## Threat model

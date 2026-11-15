@@ -3,6 +3,9 @@
 **Fault-Tolerant Topic-Based File Distribution Service**
 Originally written for IT305 (Computer Networks), lab groups 88 & 92.
 
+<!-- nav -->
+<sub>[← README](../README.md) &nbsp;·&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;·&nbsp; Protocol &nbsp;·&nbsp; [Benchmarks](BENCHMARKS.md) &nbsp;·&nbsp; [Findings](FINDINGS.md) &nbsp;·&nbsp; [Security](SECURITY.md) &nbsp;·&nbsp; [Running](RUNNING.md)</sub>
+
 This file is the **single source of truth** for the wire format. Every message
 type, field layout and message flow used by `baseline/`, `restart/`,
 `resume/` and `parallel/` is defined here. The implementation in

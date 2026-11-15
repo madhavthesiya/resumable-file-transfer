@@ -5,6 +5,9 @@ Every figure here comes from `docs/results/`. Each cell is a mean over repeats;
 `bench_runs.csv` (340 rows) and `distributed/bench_runs_dist.csv` (52 rows), so
 anything below can be recomputed rather than taken on trust.
 
+<!-- nav -->
+<sub>[← README](../README.md) &nbsp;·&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;·&nbsp; [Protocol](PROTOCOL.md) &nbsp;·&nbsp; Benchmarks &nbsp;·&nbsp; [Findings](FINDINGS.md) &nbsp;·&nbsp; [Security](SECURITY.md) &nbsp;·&nbsp; [Running](RUNNING.md)</sub>
+
 ---
 
 ## Method
