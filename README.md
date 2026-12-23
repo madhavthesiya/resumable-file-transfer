@@ -73,7 +73,7 @@ over Wi-Fi, gave very different answers, wrong in opposite directions.
     </td>
     <td valign="top">
       <b>Tested by trying to break it</b><br>
-      397 checks, ASan/UBSan/TSan, and a fuzzer against the three decoders that consume bytes a stranger chose. All on every push. <a href="#correctness">Details</a>
+      439 checks, ASan/UBSan/TSan, and a fuzzer against the three decoders that consume bytes a stranger chose. All on every push. <a href="#correctness">Details</a>
     </td>
   </tr>
   <tr>
@@ -101,7 +101,7 @@ A C11 compiler and Python 3. Nothing else — the test corpus is generated, not 
 git clone https://github.com/madhavthesiya/resumable-file-transfer.git
 cd resumable-file-transfer
 make                 # builds all four implementations
-make test            # generates a corpus, runs 397 checks
+make test            # generates a corpus, runs 439 checks
 ```
 
 Move some files:
@@ -232,7 +232,7 @@ shares a code path a flag might skip.
 | | Adds | On a broken connection |
 |---|---|---|
 | [`src/baseline/`](src/baseline/) | thread per client | fails |
-| [`src/restart/`](src/restart/) | probabilistic fault injection | deletes everything, starts at file 0 |
+| [`src/restart/`](src/restart/) | probabilistic fault injection | deletes what it received, starts at file 0 |
 | [`src/resume/`](src/resume/) | sessions + checkpoints | continues from the last checkpoint |
 | [`src/parallel/`](src/parallel/) | K connections, byte ranges | retries only the broken range |
 
@@ -274,7 +274,7 @@ non-blocking against a deadline, which also removes the `EINTR`-retry trap: an i
 | Files received and CRC-verified | **2,935,076** |
 | CRC mismatches | **0** |
 | Redundant bytes read by a `resume` client | at most 32 KiB per run in the fault sweep, 80 KiB in any run |
-| Automated checks | **397** — 120 unit, 277 across four functional suites |
+| Automated checks | **439** — 120 unit, 319 across four functional suites |
 | Sanitizers | ASan, UBSan, TSan — over `baseline`, and over `resume` and `parallel` with faults |
 | Fuzzing | payload readers, framing, name safety |
 | CI | gcc · clang · macOS client · containers · every push |

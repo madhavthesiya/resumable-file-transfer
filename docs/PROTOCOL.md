@@ -354,6 +354,7 @@ to a single whole-session cursor.
 | session idle timeout  | 60 s                         | `--idle N` (server)                |
 | client max retries    | 500                          | `--retries N` (client)             |
 | retry backoff         | 10 ms x 2^n, capped at 500 ms| `--backoff N` (client)             |
+| client receive limit  | 30 s without data            | `--recv-timeout-ms N` (client)     |
 
 Every tunable has a compiled-in default, so both mandatory invocations work
 exactly as specified with no extra arguments.

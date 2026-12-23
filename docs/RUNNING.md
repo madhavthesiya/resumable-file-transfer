@@ -18,7 +18,7 @@ rather than vendored, so a fresh clone needs no download and no setup step.
 git clone https://github.com/madhavthesiya/resumable-file-transfer.git
 cd resumable-file-transfer
 make                      # all four implementations
-make test                 # 397 checks
+make test                 # 439 checks
 make check                # test + sanitizers + fuzz, as CI runs it
 ```
 
@@ -124,6 +124,7 @@ Every option has a working default; none is required.
 | `--fsync <int>` | resume, parallel | 0 | 1 syncs each checkpoint record, not the file data; much slower on small files |
 | `--retries <uint>` | restart, resume, parallel | 500 | maximum reconnection attempts |
 | `--backoff <uint>` | restart, resume, parallel | 10 | initial backoff ms, doubling to a 500 ms cap |
+| `--recv-timeout-ms <uint>` | restart, resume, parallel | 30000 | treat this much silence from the server as a dropped connection; 0 = never |
 | `--rcvbuf <int>` | all | kernel's | `SO_RCVBUF` in bytes |
 | `--nodelay <int>` | all | 1 | 1 disables Nagle |
 | `--log` / `--csv` / `--label` | all | – | log file, CSV row, tag for that row |

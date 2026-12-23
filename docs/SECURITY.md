@@ -87,6 +87,13 @@ The `resume` server drops a connection that sends no request for 5 s
 (`--first-msg-ms`), and `parallel` applies the same limit. It is a limit per read,
 not a deadline, so a peer that trickles bytes can hold on for longer.
 
+The other direction matters too. A server that freezes, or a cable that is pulled,
+sends neither FIN nor RST, and a client that only receives would never notice. The
+`restart`, `resume` and `parallel` clients treat 30 s without data
+(`--recv-timeout-ms`) as a dropped connection and recover as they do from any other.
+The `baseline` client has no such limit: it cannot retry, and in `single` mode a
+long silence is normal while other clients are served first.
+
 ### SIGPIPE
 
 Every program installs `SIG_IGN` for `SIGPIPE` before opening a socket, so a

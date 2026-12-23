@@ -23,7 +23,7 @@ CRC values are stable.
 make check      # test + sanitizers + fuzz: what CI runs
 ```
 
-That is: 397 checks, ASan/UBSan/TSan over the unit tests and an end-to-end
+That is: 439 checks, ASan/UBSan/TSan over the unit tests and an end-to-end
 transfer, and the protocol fuzzer. CI additionally builds the clients on macOS,
 which is the only thing that genuinely exercises the `MSG_NOSIGNAL` fallback.
 
