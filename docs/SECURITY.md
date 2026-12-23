@@ -60,7 +60,7 @@ The server clamps: `resume_from = min(client_claimed, server_sent)`. The client
 cannot possess bytes that were never transmitted, so this is both safe and the
 tightest bound available.
 
-→ `src/resume/server.c:505`
+→ `src/resume/server.c:534`
 
 ### Payload underflow
 
@@ -75,6 +75,17 @@ silently ignored, so a trailing-data smuggling attempt fails closed.
 Checkpoints are written to a temporary file and `rename()`d into place, so a
 crash — or a process killed mid-write — can never leave a partially written
 checkpoint that the next run would parse as valid.
+
+A checkpoint can still be *valid but wrong*, if the bytes it describes are later
+damaged. The end-of-file CRC catches that. `resume` then discards the checkpoint
+and fetches the topic once more; `parallel` discards it and exits, so the next
+run starts clean.
+
+### Silent connections
+
+The `resume` server drops a connection that sends no request for 5 s
+(`--first-msg-ms`), and `parallel` applies the same limit. It is a limit per read,
+not a deadline, so a peer that trickles bytes can hold on for longer.
 
 ### SIGPIPE
 
@@ -95,14 +106,15 @@ Stated plainly:
 | **No integrity against tampering** | CRC-32 detects accidental corruption, not deliberate modification — it is trivially forgeable |
 | **No rate limiting or connection cap** | a client may open connections until the server runs out of descriptors |
 | **No per-client quota** | one client can saturate the server |
-| **Sessions are guessable only by chance** | the 8-byte id is from `random()`, not a CSPRNG; it is a collision guard, not a capability token |
+| **Silent peers in `baseline` and `restart`** | they have no first-message limit; a peer that says nothing holds a thread |
+| **Silent peers delay others in `parallel`** | the handshake runs on the accept thread, so each silent peer holds up new clients for up to 5 s |
+| **Symbolic links are followed** | a link inside a topic is served even if it points outside the root; only serve directories you control |
+| **The session id is not a credential** | 8 bytes from `/dev/urandom`, but sent in plaintext and never tied to an identity |
 | **No resource bound on sessions** | they expire after 60 s idle, but a client can create them faster than they expire |
 
-**The session id deserves emphasis.** It is generated with the C library PRNG
-and is adequate for its actual job — distinguishing concurrent transfers. It is
-*not* a secret. If sessions ever became a capability ("present this id, resume
-this transfer"), it would need to come from `getrandom()` and be compared in
-constant time.
+**The session id deserves emphasis.** It is random enough not to be guessed, and
+adequate for its actual job — distinguishing concurrent transfers. It is *not* a
+secret: anyone who can see the traffic can read it and resume that transfer.
 
 ---
 
@@ -137,10 +149,10 @@ CI.
 Roughly in order of value:
 
 1. **TLS.** Terminate with OpenSSL or rustls rather than inventing anything. The
-   natural seam is `io_send_all`/`io_recv_all` in `src/common/protocol.c` —
-   every byte already passes through those two functions, so a TLS transport
-   would replace them and nothing above layer 1 would change. That is a direct
-   consequence of having centralised the partial-read loops.
+   natural seam is `src/common/protocol.c`, where the blocking programs do
+   nearly all their socket I/O: `io_send_all`, `io_recv_all`, the `sendmsg` path
+   and the non-blocking ACK probe. `parallel/server.c` has its own non-blocking
+   loop and would need its own TLS state machine.
 
 2. **Authentication before topic access.** A pre-shared key or client
    certificate checked at `REQ_TOPIC` time. Note that resume makes this subtler

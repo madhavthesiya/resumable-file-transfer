@@ -34,7 +34,7 @@ files — and the fact that files added after startup are invisible until
 restart. For a benchmark subject that trade is obviously right; for a long-lived
 service it would need an inotify watch or a periodic rescan.
 
-→ `src/common/topic_table.c:108`
+→ `src/common/topic_table.c:110`
 
 ---
 
@@ -99,9 +99,11 @@ fuzzer specifically targets.
 `recv()`. Both are wrapped once, in `io_send_all` and `io_recv_all`, which loop
 until the full count has moved and retry on `EINTR`.
 
-No other code in the project calls `send` or `recv` directly. This is the single
-most common socket-programming bug, and centralising it means it can only be
-got wrong in one place — which the tests then cover.
+The blocking programs move all their protocol data through these. The exceptions
+are deliberate: the non-blocking `epoll` loop in `src/parallel/server.c` keeps
+its own partial-transfer state per socket, and `graceful_close` discards what is
+left before closing. This is the single most common socket-programming bug, so
+the fewer places it can live, the better.
 
 → `src/common/protocol.c:26`
 
@@ -122,8 +124,14 @@ in the stream.
 
 **Consequence.** The comparison `pos_before(a_idx, a_off, b_idx, b_off)` is a
 plain lexicographic compare with no special cases, and zero-length files need no
-handling anywhere. The test corpus contains a zero-length file so that a
-regression here fails immediately.
+handling anywhere.
+
+**The rule was once broken.** The server recorded `(5, size)` when an injected
+fault hit the last chunk of file 5, because the fault returned before the mark
+moved on. The client's honest `(6, 0)` then looked like a claim beyond what was
+sent, so the file was sent and counted twice. The output was still correct, which
+is why nothing caught it. The mark is now canonical from the start, and
+`tests/test_resume.sh` replays three seeds that hit that boundary.
 
 ---
 
@@ -133,10 +141,9 @@ regression here fails immediately.
 byte 98304." Should the server believe it?
 
 **No.** That number came over the network from software the server does not
-control. A buggy or hostile client can claim a position beyond anything that
-was ever transmitted, and the server would then begin writing at an offset the
-client never filled — producing a file with a hole in it that fails CRC with no
-indication of why.
+control. A buggy client can claim a position beyond anything that was ever
+transmitted, and the server would then skip bytes the client never received —
+producing a file with a hole in it that fails CRC with no indication of why.
 
 **So it is clamped. To what?**
 
@@ -149,19 +156,19 @@ indication of why.
 
 **Chosen:** `resume_from = min(client_claimed, server_sent)`.
 
-**Consequence.** Zero redundant bytes in every measured run, at every fault
-rate, which is the sharpest correctness signal in the whole dataset: a resume
-implementation that re-sends is wasteful, one that skips is corrupting, and
-both failure modes are pinned to zero simultaneously.
+**Consequence.** Clients read almost nothing twice: at most 32 KiB per run in the
+fault sweep, with no CRC failure in any run. The server does send more than that
+again, because data still in a socket buffer dies when a connection is reset —
+see [what "redundant" counts](BENCHMARKS.md#what-redundant-counts).
 
 This is a deliberate deviation from the assignment's suggested design, which
 clamped to the acknowledged position. It is documented as such.
 
-→ `src/resume/server.c:505`, high-water mark at `src/resume/session.c:161`
+→ `src/resume/server.c:534`, high-water mark at `src/resume/session.c:161`
 
 ---
 
-## 7. Checkpoints: write a temporary file, `fsync`, then `rename()`
+## 7. Checkpoints: write a temporary file, then `rename()`
 
 **Problem.** The client must record its progress to disk often enough that a
 crash is cheap, without the record itself ever being the thing that breaks.
@@ -173,17 +180,28 @@ neither the old checkpoint nor the new one, and the next run parses garbage.
 
 ```
 write  .checkpoint.tmp
-fsync  .checkpoint.tmp
+fsync  .checkpoint.tmp                    # only with --fsync 1
 rename .checkpoint.tmp → .checkpoint      # atomic on POSIX
 ```
 
-**Consequence.** At any instant the on-disk checkpoint is wholly the previous
-one or wholly the new one. A crash costs at most one checkpoint interval of
-re-transfer. **Stale is harmless; torn would not be.**
+**Consequence.** If the client is killed, the next run finds a checkpoint that is
+wholly the previous one or wholly the new one, and loses at most one checkpoint
+interval. **Stale is harmless; torn would not be.**
 
-The interval is 64 KiB. Per chunk would be correct but pays an `fsync` every
-16 KiB; never would make a crash cost the whole transfer. 64 KiB puts the worst
-case at four chunks.
+The interval is 64 KiB, plus one checkpoint at the end of every file. Per chunk
+would be correct but costs four times as many file operations; never would make a
+crash cost the whole transfer. On a topic of small files the end-of-file
+checkpoint dominates, and is most of what `resume` costs when nothing fails.
+
+**What this does not cover.** Power loss. Atomic is not durable: by default nothing
+is synced, and `--fsync 1` syncs only the record, not the data it describes. Full
+safety would sync the data, then the record, then the directory.
+
+**When the local data is wrong anyway,** the checkpoint vouches for bytes that are
+not there, and every resume would end in the same CRC failure. So a mismatch
+after a resume discards the checkpoint and fetches the topic once more. A mismatch
+without a resume is final: the server's copy no longer matches its own checksum,
+and asking again would not help.
 
 → `src/resume/checkpoint.c:22`
 
@@ -199,7 +217,7 @@ So it re-reads its own output file from 0 to the resume offset and folds those
 bytes back through `crc32_update` to rebuild the state, then continues.
 
 Those reads are local. They cost disk bandwidth, not network bandwidth, which
-is why resume still shows **zero** redundant bytes on the wire.
+is why a resume does not re-fetch the part it already has.
 
 The alternative — a checksum that can be resumed from a stored intermediate
 state, or a per-chunk checksum instead of per-file — would avoid the re-read at
@@ -207,7 +225,7 @@ the cost of either a non-standard checksum or a weaker end-to-end guarantee.
 The per-file CRC is the one the assignment specified and the one that actually
 proves the file is correct.
 
-→ `src/resume/client.c:171`
+→ `src/resume/client.c:177`
 
 ---
 
@@ -229,8 +247,9 @@ connections. How should the server serve them?
 **Chosen:** the second.
 
 **Consequence.** Thread count scales with clients, not with clients × K. More
-importantly, a session is **owned outright by one thread**, so the per-range
-bookkeeping needs no lock at all. File data is read with `pread`, so K
+importantly, a client's sockets are **owned outright by one thread**, so the
+per-socket buffers and jobs need no lock. The session table and the owner list are
+shared, and each has a mutex. File data is read with `pread`, so K
 connections read different offsets of the same file without sharing a seek
 pointer.
 

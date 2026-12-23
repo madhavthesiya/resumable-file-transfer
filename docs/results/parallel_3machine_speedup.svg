@@ -30,5 +30,5 @@
 <rect x="92.0" y="427" width="22" height="9" rx="2" fill="#1f5fbf"/>
 <text x="119.0" y="435" font-size="11" fill="#374151">loopback (one host)</text>
 <rect x="259.0" y="427" width="22" height="9" rx="2" fill="#d1600f"/>
-<text x="286.0" y="435" font-size="11" fill="#374151">three machines (802.11)</text>
+<text x="286.0" y="435" font-size="11" fill="#374151">two machines (802.11)</text>
 </svg>

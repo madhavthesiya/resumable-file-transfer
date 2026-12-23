@@ -23,7 +23,7 @@ CRC values are stable.
 make check      # test + sanitizers + fuzz: what CI runs
 ```
 
-That is: 366 checks, ASan/UBSan/TSan over the unit tests and an end-to-end
+That is: 397 checks, ASan/UBSan/TSan over the unit tests and an end-to-end
 transfer, and the protocol fuzzer. CI additionally builds the clients on macOS,
 which is the only thing that genuinely exercises the `MSG_NOSIGNAL` fallback.
 
@@ -37,9 +37,10 @@ whatever you usually write.
 - **Comments explain *why*, not *what*.** `i++ /* increment i */` adds nothing.
   `/* clamp against sent_*, not ack_*, because ... */` is the kind that earns
   its line. Where a decision had a real alternative, say which and why.
-- **No new socket calls outside `src/common/netutil.c`,** and no `send`/`recv`
-  outside `src/common/protocol.c`. Both exist so that partial transfers and
-  socket options cannot drift between the eight executables.
+- **Keep socket calls in `src/common/netutil.c`** and blocking `send`/`recv` in
+  `src/common/protocol.c`, so that partial transfers and socket options cannot
+  drift between the eight executables. The exceptions are deliberate: the
+  non-blocking loop in `src/parallel/server.c`, and the drain before a close.
 - **Keep the four implementations diffable.** `src/restart/server.c` should
   remain readable as `src/baseline/server.c` plus fault injection. That
   property is the main thing that makes the project teachable, and it is easy

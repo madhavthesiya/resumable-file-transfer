@@ -69,13 +69,15 @@ static int scan_topic_files(topic_t *tp, int with_crc)
             continue;
         }
 
+        /* stat() follows symbolic links, so a link to a regular file is served
+         * even when it points outside the root.  See docs/SECURITY.md. */
         struct stat st;
         if (stat(path, &st) < 0) {
             log_warn("skipping %s: %s", path, strerror(errno));
             continue;
         }
         if (!S_ISREG(st.st_mode))
-            continue;                         /* directories, symlinks, FIFOs */
+            continue;                         /* directories, FIFOs, devices   */
 
         /* A file whose name the protocol could not carry safely is excluded
          * from the catalogue entirely, rather than being offered and then

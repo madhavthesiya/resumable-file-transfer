@@ -108,14 +108,15 @@ The first three are mistakes. This one is structural, and it is the project's
 central result.
 
 Every measurement was first taken on one machine, client and server talking
-over loopback. Repeating the identical benchmark across three physical hosts:
+over loopback. Two of them were repeated over Wi-Fi, threading with two client
+machines and parallel connections with one:
 
-| Optimisation | Loopback | Three machines | |
+| Optimisation | Loopback | Wi-Fi | |
 |---|---:|---:|---|
 | Thread per client | 3.18× | **1.21×** | overstated 2.6× |
 | 8 parallel connections | 1.72× | **5.33×** | understated 3.1× |
 
-Same binaries. Same workload. Opposite errors.
+Same workload. Opposite errors.
 
 **Why.** An optimisation's measured value depends entirely on which resource is
 the bottleneck, and loopback's bottleneck is not the one any deployment has.
@@ -123,8 +124,9 @@ the bottleneck, and loopback's bottleneck is not the one any deployment has.
 - Loopback has effectively no propagation delay, and on 18 cores there is CPU
   to spare. **Threading** hides CPU work, so it looks excellent — until the
   bottleneck moves to a link that one thread already saturates.
-- **Parallel connections** exist to fill the gaps a single TCP stream leaves
-  while waiting for acknowledgements. On loopback there are no gaps, so K
+- **Parallel connections** help here because this client asks for one file, waits
+  for it to finish, then asks for the next: one round trip of silence per file. K
+  connections overlap those silences. On loopback a round trip is almost free, so K
   connections contend for the same CPU and pay coordination overhead for
   nothing. At K = 8 the loopback result was *worse* than K = 4.
 

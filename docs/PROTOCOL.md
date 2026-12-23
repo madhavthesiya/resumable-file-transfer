@@ -166,7 +166,9 @@ A position is a `(file_idx, byte_offset)` pair, and it means exactly:
 So a client that has just finished file 5 advances to `(6, 0)`, **not**
 `(5, size_of_file_5)`. That rule is what keeps a zero-length file
 unambiguous: `(5, 0)` always means "file 5 still to come", whatever its size,
-whereas `(5, size)` with `size == 0` would be indistinguishable from it.
+whereas `(5, size)` with `size == 0` would be indistinguishable from it. It binds
+both sides: the server records a finished file the same way, including when a
+fault hits its last chunk.
 
 #### 5.2.2 Resume validation, in order
 
@@ -219,6 +221,10 @@ running CRC, then seeks to `o` and continues. The cost is bounded by one file,
 and it keeps the per-file integrity check exact across any number of resumes.
 A client whose output file turns out to be shorter than `o` treats its
 checkpoint as untrustworthy and falls back to a fresh session.
+
+If the file is long enough but its bytes are wrong, the mismatch shows only when
+the file is complete. The client then discards the checkpoint and falls back to a
+fresh session, once. A mismatch with no resume behind it is reported as a failure.
 
 ### 5.3 What each side stores
 

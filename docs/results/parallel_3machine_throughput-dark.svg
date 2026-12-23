@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="440" viewBox="0 0 760 440" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">
 <rect width="760" height="440" fill="#0d1117"/>
-<text x="44" y="26" font-size="16" font-weight="600" fill="#e6edf3">Case 2 Enhanced on three machines - goodput vs K</text>
+<text x="44" y="26" font-size="16" font-weight="600" fill="#e6edf3">Case 2 Enhanced over Wi-Fi - goodput vs K</text>
 <text x="44" y="44" font-size="11.5" fill="#8b949e">one client opening K parallel connections across a real wireless link; topic 'cane'</text>
 <line x1="92.0" y1="364.0" x2="732.0" y2="364.0" stroke="#21262d" stroke-width="1"/>
 <text x="83.0" y="368.0" font-size="11" fill="#8b949e" text-anchor="end">0</text>
@@ -41,5 +41,5 @@
 <text x="412.0" y="410" font-size="12" fill="#c9d1d9" text-anchor="middle">parallel connections K</text>
 <text x="18" y="209.0" font-size="12" fill="#c9d1d9" text-anchor="middle" transform="rotate(-90 18 209.0)">goodput (Mbit/s)</text>
 <rect x="92.0" y="427" width="22" height="9" rx="2" fill="#58a6ff"/>
-<text x="119.0" y="435" font-size="11" fill="#c9d1d9">three machines (802.11)</text>
+<text x="119.0" y="435" font-size="11" fill="#c9d1d9">two machines (802.11)</text>
 </svg>

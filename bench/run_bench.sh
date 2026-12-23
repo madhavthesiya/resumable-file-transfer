@@ -26,8 +26,8 @@
 # --------------------------------
 # The server draws once per emitted 16 KiB chunk, so the expected number of
 # faults in one pass is p * chunks.  Chunk counts for the real dataset:
-# scoiattolo 1551, cane 3705, gatto 9226.  The p values used below were picked
-# from those counts to give a useful range of faults per pass rather than round
+# scoiattolo 2305, cane 5739, gatto 9965 (every file ends in its own short
+# chunk).  The p values used below were picked to give a useful range of faults per pass rather than round
 # numbers; see Results/SUMMARY.md.
 
 set -u
@@ -181,15 +181,16 @@ note_fail() { FAILED=$((FAILED+1)); }
 # Case 1 has no checkpoint, so a fault costs the whole topic: the client starts
 # the pass again from the first file.  A pass over C chunks survives with
 # probability (1-p)^C, so the expected number of passes is (1-p)^-C and the
-# expected bytes on the wire are that multiple of the topic size.  For
-# scoiattolo (C=1551):
+# expected bytes are at most that multiple of the topic size (a failed pass is
+# usually a partial one).  For
+# scoiattolo (C=2305):
 #
-#     p=0.0002 -> 1.4 passes      p=0.001 -> 4.7 passes
-#     p=0.0005 -> 2.2 passes      p=0.002 -> 22  passes
-#     p=0.005  -> 2300 passes  (~55 GB, and past the 500-reconnect cap)
+#     p=0.0002 -> 1.6 passes      p=0.001 -> 10  passes
+#     p=0.0005 -> 3.2 passes      p=0.002 -> 101 passes
+#     p=0.005  -> ~100000 passes  (far past the 500-reconnect cap)
 #
-# so the sweep stops at 0.002.  gatto has C=9226, where even p=0.001 needs
-# ~10000 passes, so the large-file comparison uses p=0.0001 (2.5 passes).
+# so the sweep stops at 0.002.  gatto has C=9965, where even p=0.001 needs
+# ~21000 passes, so the large-file comparison uses p=0.0001 (2.7 passes).
 # Case 2 and Enhanced resume from a checkpoint and are not subject to this,
 # which is the whole point of the comparison.
 if [ "$QUICK" -eq 1 ]; then

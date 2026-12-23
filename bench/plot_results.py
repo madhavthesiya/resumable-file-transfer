@@ -557,16 +557,16 @@ def main_dist():
                   "no faults" % d2[0]["topic"],
                   "parallel connections K", "speedup over K=1",
                   [("loopback (one host)", [v / base_l for v in loopv]),
-                   ("three machines (802.11)", [v / base_n for v in net])],
+                   ("two machines (802.11)", [v / base_n for v in net])],
                   [str(k) for k in ks])
 
-        series = [("three machines (802.11)",
+        series = [("two machines (802.11)",
                    [agg([r for r in d2 if int(r["K"]) == k], "agg_goodput_mbps")[0]
                     for k in ks],
                    [agg([r for r in d2 if int(r["K"]) == k], "agg_goodput_mbps")[1]
                     for k in ks])]
         line_chart(out("parallel_3machine_throughput.svg"),
-                   "Case 2 Enhanced on three machines - goodput vs K",
+                   "Case 2 Enhanced over Wi-Fi - goodput vs K",
                    "one client opening K parallel connections across a real "
                    "wireless link; topic '%s'" % d2[0]["topic"],
                    "parallel connections K", "goodput (Mbit/s)", series,

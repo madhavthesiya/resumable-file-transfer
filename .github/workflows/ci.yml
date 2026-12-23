@@ -44,10 +44,10 @@ jobs:
         run: make build CC=${{ matrix.cc }}
 
       - name: Unit tests
-        run: make unit
+        run: make unit CC=${{ matrix.cc }}
 
       - name: Functional tests
-        run: make functional
+        run: make functional CC=${{ matrix.cc }}
 
   # --------------------------------------------------------------------
   # The client is expected to build and run on macOS: MSG_NOSIGNAL is a Linux

@@ -35,27 +35,27 @@ Topic `cane`, no faults. Makespan is wall-clock until the last client finishes; 
 
 ## E3 - restart vs resume across the fault rate
 
-restart has no checkpoint, so a fault restarts the whole topic; resume continues from the last checkpoint. `redundant` is bytes that had to be sent more than once.
+restart has no checkpoint, so a fault restarts the whole topic; resume continues from the last checkpoint. `redundant` is bytes the client read more than once.
 
 **restart** (topic `scoiattolo`)
 
 | p | expected faults/pass | makespan s | Mbit/s | redundant MB | x topic size | reconnects |
 |---:|---:|---:|---:|---:|---:|---:|
 | 0 | 0.00 | 0.15 &plusmn;0.04 | 1404 &plusmn;314 | 0.0 &plusmn;0.0 | 0.00 | 0.0 |
-| 0.0002 | 0.31 | 0.28 &plusmn;0.23 | 1106 &plusmn;543 | 6.3 &plusmn;10.6 | 0.26 | 0.6 |
-| 0.0005 | 0.78 | 1.50 &plusmn;1.81 | 579 &plusmn;509 | 34.8 &plusmn;38.0 | 1.44 | 3.1 |
-| 0.001 | 1.55 | 6.73 &plusmn;5.26 | 93 &plusmn;120 | 92.1 &plusmn;59.8 | 3.80 | 12.9 |
-| 0.002 | 3.10 | 52.01 &plusmn;43.92 | 16 &plusmn;31 | 471.8 &plusmn;363.3 | 19.47 | 96.0 |
+| 0.0002 | 0.46 | 0.28 &plusmn;0.23 | 1106 &plusmn;543 | 6.3 &plusmn;10.6 | 0.26 | 0.6 |
+| 0.0005 | 1.15 | 1.50 &plusmn;1.81 | 579 &plusmn;509 | 34.8 &plusmn;38.0 | 1.44 | 3.1 |
+| 0.001 | 2.31 | 6.73 &plusmn;5.26 | 93 &plusmn;120 | 92.1 &plusmn;59.8 | 3.80 | 12.9 |
+| 0.002 | 4.61 | 52.01 &plusmn;43.92 | 16 &plusmn;31 | 471.8 &plusmn;363.3 | 19.47 | 96.0 |
 
 **resume** (topic `scoiattolo`)
 
 | p | expected faults/pass | makespan s | Mbit/s | redundant MB | x topic size | reconnects |
 |---:|---:|---:|---:|---:|---:|---:|
 | 0 | 0.00 | 0.86 &plusmn;0.22 | 260 &plusmn;95 | 0.0 &plusmn;0.0 | 0.00 | 0.0 |
-| 0.0002 | 0.31 | 1.21 &plusmn;0.69 | 230 &plusmn;118 | 0.0 &plusmn;0.0 | 0.00 | 0.5 |
-| 0.0005 | 0.78 | 1.05 &plusmn;0.66 | 236 &plusmn;75 | 0.0 &plusmn;0.0 | 0.00 | 1.7 |
-| 0.001 | 1.55 | 3.03 &plusmn;1.04 | 76 &plusmn;27 | 0.0 &plusmn;0.0 | 0.00 | 5.4 |
-| 0.002 | 3.10 | 3.33 &plusmn;3.10 | 98 &plusmn;55 | 0.0 &plusmn;0.0 | 0.00 | 8.0 |
+| 0.0002 | 0.46 | 1.21 &plusmn;0.69 | 230 &plusmn;118 | 0.0 &plusmn;0.0 | 0.00 | 0.5 |
+| 0.0005 | 1.15 | 1.05 &plusmn;0.66 | 236 &plusmn;75 | 0.0 &plusmn;0.0 | 0.00 | 1.7 |
+| 0.001 | 2.31 | 3.03 &plusmn;1.04 | 76 &plusmn;27 | 0.0 &plusmn;0.0 | 0.00 | 5.4 |
+| 0.002 | 4.61 | 3.33 &plusmn;3.10 | 98 &plusmn;55 | 0.0 &plusmn;0.0 | 0.00 | 8.0 |
 
 ## E4 - restart vs resume on a large-file topic
 
@@ -65,13 +65,13 @@ The same comparison where single files are large, which is where restart-from-sc
 
 | p | expected faults/pass | makespan s | Mbit/s | redundant MB | x topic size | reconnects |
 |---:|---:|---:|---:|---:|---:|---:|
-| 0.0001 | 0.92 | 1.00 &plusmn;0.80 | 2208 &plusmn;1455 | 156.0 &plusmn;156.2 | 1.08 | 2.8 |
+| 0.0001 | 1.00 | 1.00 &plusmn;0.80 | 2208 &plusmn;1455 | 156.0 &plusmn;156.2 | 1.08 | 2.8 |
 
 **resume** (topic `gatto`)
 
 | p | expected faults/pass | makespan s | Mbit/s | redundant MB | x topic size | reconnects |
 |---:|---:|---:|---:|---:|---:|---:|
-| 0.0001 | 0.92 | 1.18 &plusmn;0.93 | 1287 &plusmn;350 | 0.0 &plusmn;0.0 | 0.00 | 1.5 |
+| 0.0001 | 1.00 | 1.18 &plusmn;0.93 | 1287 &plusmn;350 | 0.0 &plusmn;0.0 | 0.00 | 1.5 |
 
 ## E5 - parallel: K parallel connections, fault-free
 

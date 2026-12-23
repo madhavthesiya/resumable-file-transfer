@@ -22,12 +22,15 @@
  *
  * WHAT COUNTS AS PROGRESS
  * -----------------------
- * ack_file_idx / ack_offset advance ONLY on a REQ_ACK from the client - never
- * because the server sent something.  This is what makes the resume clamp in
- * PROTOCOL.md section 5.2.1 meaningful: the server resumes from the smaller of
- * "what the client claims" and "what the client has actually confirmed", so a
- * client whose checkpoint file is wrong or stale can never cause the server to
- * skip data the client does not have.
+ * Two positions are kept, and only one of them decides anything.
+ *
+ * sent_file_idx / sent_offset is the furthest point this session has put on the
+ * wire.  The resume clamp in PROTOCOL.md section 5.2.2 uses it: the server
+ * resumes from the smaller of "what the client claims" and "what was sent", so
+ * no claim can make it skip data it never sent.
+ *
+ * ack_file_idx / ack_offset advance ONLY on a REQ_ACK from the client.  They
+ * are reported, to show how far ACKs lag, and are not used for the clamp.
  */
 #ifndef IT305_SESSION_H
 #define IT305_SESSION_H
