@@ -157,8 +157,8 @@ def main():
         for exp, title, note in (
             ("e3", "E3 - restart vs resume across the fault rate",
              "restart has no checkpoint, so a fault restarts the whole topic; "
-             "resume continues from the last checkpoint. `redundant` is bytes that "
-             "had to be sent more than once."),
+             "resume continues from the last checkpoint. `redundant` is bytes "
+             "the client read more than once."),
             ("e4", "E4 - restart vs resume on a large-file topic",
              "The same comparison where single files are large, which is where "
              "restart-from-scratch costs the most."),
@@ -251,9 +251,11 @@ def main():
     print("wrote %s" % os.path.normpath(DST))
 
 
-_CHUNKS = {"scoiattolo": 1551, "mucca": 1577, "cavallo": 2284, "gallina": 3165,
-           "elefante": 3572, "cane": 3705, "farfalla": 3777, "pecora": 3823,
-           "ragno": 4822, "gatto": 9226}
+# 16 KiB chunks per topic, counted file by file: every file ends in its own short
+# chunk, so this is more than total_bytes / 16384.
+_CHUNKS = {"scoiattolo": 2305, "mucca": 2253, "cavallo": 3318, "gallina": 4671,
+           "elefante": 4163, "cane": 5739, "farfalla": 4644, "pecora": 4615,
+           "ragno": 6982, "gatto": 9965}
 
 
 def _chunks(topic):

@@ -18,7 +18,7 @@ rather than vendored, so a fresh clone needs no download and no setup step.
 git clone https://github.com/madhavthesiya/resumable-file-transfer.git
 cd resumable-file-transfer
 make                      # all four implementations
-make test                 # 366 checks
+make test                 # 397 checks
 make check                # test + sanitizers + fuzz, as CI runs it
 ```
 
@@ -106,6 +106,7 @@ Every option has a working default; none is required.
 |---|---|---|---|
 | `--chunk <uint>` | all | 16384 | file data bytes per message |
 | `--idle <uint>` | resume, parallel | 60 | evict a session after N idle seconds |
+| `--first-msg-ms <uint>` | resume | 5000 | drop a connection that sends no request for this long; 0 = never |
 | `--seed <uint>` | restart, resume, parallel | time-based | pin the fault seed for a reproducible run |
 | `--nodelay <int>` | all | 1 | 1 disables Nagle |
 | `--sndbuf <int>` | all | kernel's | `SO_SNDBUF` in bytes |
@@ -120,7 +121,7 @@ Every option has a working default; none is required.
 | `--conns <int>` | parallel | 4 | parallel connections, same as the `K` positional |
 | `--split <u64>` | parallel | 524288 | range-split files at or above N bytes |
 | `--ckpt <uint>` | resume, parallel | 65536 | checkpoint every N bytes |
-| `--fsync <int>` | resume, parallel | 1 | fsync each checkpoint; 0 is faster, less safe |
+| `--fsync <int>` | resume, parallel | 0 | 1 syncs each checkpoint record, not the file data; much slower on small files |
 | `--retries <uint>` | restart, resume, parallel | 500 | maximum reconnection attempts |
 | `--backoff <uint>` | restart, resume, parallel | 10 | initial backoff ms, doubling to a 500 ms cap |
 | `--rcvbuf <int>` | all | kernel's | `SO_RCVBUF` in bytes |

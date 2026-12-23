@@ -125,10 +125,10 @@ def logo(t: dict) -> str:
 # -------------------------------------------------------------------- stats
 
 STATS = [
-    ("20×", "less redundant traffic", "498 MB → 24 MB under faults", "accent"),
-    ("0", "CRC mismatches", "across 2,935,076 transfers", "good"),
-    ("5.33×", "over 8 connections", "on three physical machines", "accent"),
-    ("392", "benchmark runs", "10 repeats, spread reported", "muted"),
+    ("20×", "less traffic under faults", "498 MiB → 24 MiB received", "accent"),
+    ("0", "CRC mismatches", "across 2,935,076 files received", "good"),
+    ("5.33×", "from 1 to 8 connections", "over Wi-Fi, vs its own K = 1", "accent"),
+    ("392", "benchmark runs", "340 loopback, 52 over Wi-Fi", "muted"),
 ]
 
 
@@ -145,10 +145,10 @@ def stats(t: dict) -> str:
         b.append(text(x + 18, 72, big, size=38, fill=t["fg"], weight=700))
         b.append(text(x + 18, 95, label, size=13.5, fill=t["fg"], weight=600))
         b.append(text(x + 18, 113, sub, size=11.5, fill=t["muted"]))
-    alt = ("20x less redundant traffic, 498 MB to 24 MB under faults. "
-           "Zero CRC mismatches across 2,935,076 transfers. "
-           "5.33x throughput over 8 connections on three physical machines. "
-           "392 benchmark runs with 10 repeats and spread reported.")
+    alt = ("20x less traffic under faults, 498 MiB to 24 MiB received. "
+           "Zero CRC mismatches across 2,935,076 files received. "
+           "5.33x throughput from 1 to 8 connections over Wi-Fi. "
+           "392 benchmark runs, 340 on loopback and 52 over Wi-Fi.")
     return svg(w, h, "\n".join(b), alt)
 
 
@@ -201,7 +201,7 @@ def architecture(t: dict) -> str:
               ["write to disk, fold into running CRC-32",
                "compare against the announced checksum"], t["good"])
     b += card(jx, py + 104, jw, 68, "checkpoint every 64 KiB",
-              ["write .tmp, fsync, rename() - atomic",
+              ["write .tmp, then rename() - atomic",
                "position is (file_idx, byte_offset)"], t["good"])
     b += card(jx, py + 188, jw, 68, "on a break: resume",
               ["reconnect, claim position, rebuild CRC",

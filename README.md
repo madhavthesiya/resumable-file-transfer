@@ -29,13 +29,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stats-dark.svg">
-    <img alt="20x less redundant traffic, 498 MB to 24 MB under faults. Zero CRC mismatches across 2,935,076 transfers. 5.33x throughput over 8 connections on three physical machines. 392 benchmark runs with 10 repeats and spread reported." src="docs/assets/stats-light.svg" width="100%">
+    <img alt="20x less traffic under faults, 498 MiB to 24 MiB received. Zero CRC mismatches across 2,935,076 files received. 5.33x throughput from 1 to 8 connections over Wi-Fi. 392 benchmark runs, 340 on loopback and 52 over Wi-Fi." src="docs/assets/stats-light.svg" width="100%">
   </picture>
 </p>
 
 The project set out to compare restarting a broken transfer against resuming it. The more
-durable result was about **measurement**: the same benchmark, run on one machine and then on
-three, inverted one conclusion and tripled another.
+durable result was about **measurement**: two of the benchmarks, run on one machine and then
+over Wi-Fi, gave very different answers, wrong in opposite directions.
 
 > [!IMPORTANT]
 > **Not a production file-transfer tool.** No authentication, no encryption, and CRC-32 detects
@@ -48,12 +48,12 @@ three, inverted one conclusion and tripled another.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>Resume that re-sends nothing</b><br>
-      A broken transfer continues from its last checkpoint. Across 50 runs with up to 96 reconnects, redundant bytes stayed at <b>zero</b> — not "low". <a href="#results">Measured</a>
+      <b>Resume that re-sends almost nothing</b><br>
+      A broken transfer continues from its last checkpoint. Across 50 runs with up to 22 reconnects, no client read more than <b>32 KiB</b> twice. <a href="#results">Measured</a>
     </td>
     <td width="50%" valign="top">
       <b>A client that is never trusted</b><br>
-      A resuming client claims a byte offset; the server takes <code>min(claimed, sent)</code>, the tightest bound that cannot produce a hole in a file. <a href="docs/ARCHITECTURE.md#6-a-resuming-client-is-not-trusted-clamp-to-sent-not-acknowledged">Why <em>sent</em>, not <em>acked</em></a>
+      A resuming client claims a byte offset; the server takes <code>min(claimed, sent)</code>, the tightest bound the server can justify from what it knows. <a href="docs/ARCHITECTURE.md#6-a-resuming-client-is-not-trusted-clamp-to-sent-not-acknowledged">Why <em>sent</em>, not <em>acked</em></a>
     </td>
   </tr>
   <tr>
@@ -62,24 +62,24 @@ three, inverted one conclusion and tripled another.
       Loopback overstated threading 2.6× and understated parallel connections 3.1×. A cold page cache doubled a result. A clock ran backwards. <a href="docs/FINDINGS.md">All four</a>
     </td>
     <td valign="top">
-      <b>Crash-safe by construction</b><br>
-      Checkpoints are written to a temporary file, fsync'd, then <code>rename()</code>d. The record on disk is always wholly old or wholly new. <a href="docs/ARCHITECTURE.md#7-checkpoints-write-a-temporary-file-fsync-then-rename">Details</a>
+      <b>Survives a killed client</b><br>
+      Checkpoints are written to a temporary file, then <code>rename()</code>d, so the next run finds a record that is wholly old or wholly new. Power loss is a different matter: nothing is synced by default. <a href="docs/ARCHITECTURE.md#7-checkpoints-write-a-temporary-file-then-rename">Details</a>
     </td>
   </tr>
   <tr>
     <td valign="top">
       <b>One thread per client, not per connection</b><br>
-      K parallel connections share a session, served by one <code>epoll</code> thread reading with <code>pread</code>. Threads stay O(clients), session state needs no lock. <a href="docs/ARCHITECTURE.md#9-parallel-transfers-one-thread-per-client-not-per-connection">Details</a>
+      K parallel connections share a session, served by one <code>epoll</code> thread reading with <code>pread</code>. Server threads stay O(clients), and per-socket state needs no lock. <a href="docs/ARCHITECTURE.md#9-parallel-transfers-one-thread-per-client-not-per-connection">Details</a>
     </td>
     <td valign="top">
       <b>Tested by trying to break it</b><br>
-      366 checks, ASan/UBSan/TSan, and a fuzzer against the three decoders that consume bytes a stranger chose. All on every push. <a href="#correctness">Details</a>
+      397 checks, ASan/UBSan/TSan, and a fuzzer against the three decoders that consume bytes a stranger chose. All on every push. <a href="#correctness">Details</a>
     </td>
   </tr>
   <tr>
     <td valign="top">
-      <b>A crossover that was predicted, then measured</b><br>
-      Resume wins above <code>e^(C·p) &gt; 6.4</code>, i.e. p ≈ 0.0012. The measured inversion falls inside 0.001–0.002. <a href="docs/BENCHMARKS.md#3-the-crossover-derived-and-then-measured">The derivation</a>
+      <b>A crossover with a model behind it</b><br>
+      A simple restart model puts the break-even fault rate near p ≈ 0.0013. The measured inversion falls inside 0.001–0.002. <a href="docs/BENCHMARKS.md#3-the-crossover-modelled-and-measured">The derivation</a>
     </td>
     <td valign="top">
       <b>Runs on three machines, or in three containers</b><br>
@@ -101,7 +101,7 @@ A C11 compiler and Python 3. Nothing else — the test corpus is generated, not 
 git clone https://github.com/madhavthesiya/resumable-file-transfer.git
 cd resumable-file-transfer
 make                 # builds all four implementations
-make test            # generates a corpus, runs 366 checks
+make test            # generates a corpus, runs 397 checks
 ```
 
 Move some files:
@@ -134,27 +134,37 @@ docker compose --profile faults up   # restart vs resume, side by side
   </picture>
 </p>
 
-| Optimisation | Loopback said | Three machines said | |
+| Optimisation | Loopback said | Wi-Fi said | |
 |---|---:|---:|---|
 | Thread per client | **3.18×** | **1.21×** | overstated 2.6× |
 | 8 parallel connections | **1.72×** | **5.33×** | understated 3.1× |
 
-Same binaries, same workload. Only the bottleneck changed. Loopback has no propagation delay,
-so it flatters anything that hides CPU work and penalises anything that exists to hide latency —
-exactly backwards from deployment. **Tested on one laptop, this project would have shipped two
-wrong conclusions.**
+Same workload, different bottleneck. Loopback has almost no propagation delay, so it flatters
+anything that hides CPU work and penalises anything that exists to hide latency. **Tested on one
+laptop, this project would have shipped two wrong conclusions.**
+
+The threading runs used two client machines, the parallel runs one. Two cautions apply. The
+loopback threading runs were not interleaved, so part of the 3.18× may be run order. And 5.33× is
+measured against the parallel client's own K = 1, which is slow: on the same files the plain
+baseline, with one connection, reached 113 Mbit/s against 47 for K = 8.
+[Why, and what would fix it](docs/BENCHMARKS.md#why-the-baseline-is-still-faster)
 
 ### Restart vs resume
 
-The original question. Same fault rate, same 24 MB topic, faults injected per 16 KiB chunk at
-p = 0.002:
+The original question. Same fault rate, same 24 MiB topic, faults injected per 16 KiB chunk at
+p = 0.002, on loopback, mean of 10 seeded runs:
 
 | | restart | resume |
 |---|---:|---:|
-| Bytes on the wire | 498.4 MB | **24.4 MB** |
-| Redundant bytes re-sent | 471.8 MB | **0** |
+| Bytes received | 498.4 MiB | **24.4 MiB** |
+| Of those, received more than once | 471.8 MiB | **< 0.01 MiB** |
 | Completion time | 52.0 s | **3.33 s** |
-| Protocol overhead | 1956 % | **0.77 %** |
+| Received beyond the topic size | 1956 % | **0.77 %** |
+
+Most of the time gap is waiting: clients back off for up to 500 ms before each reconnect, which is
+about 46 of the 52 seconds. With `--backoff 0` the same seeds took 6.0 s against 1.3 s. And these are
+counts at the client. The server sends about 5 MB per run that dies in socket buffers when a
+connection is reset ([details](docs/BENCHMARKS.md#what-redundant-counts)).
 
 <details>
 <summary><b>The full sweep across the fault rate</b></summary>
@@ -162,40 +172,36 @@ p = 0.002:
 
 **restart** — no checkpoint, so a fault restarts the whole topic
 
-| p | faults/pass | makespan | Mbit/s | redundant MB | × topic | reconnects |
+| p | faults/pass | makespan | Mbit/s | redundant MiB | × topic | reconnects |
 |---:|---:|---:|---:|---:|---:|---:|
 | 0 | 0.00 | 0.15 ±0.04 | 1404 | 0.0 | 0.00 | 0.0 |
-| 0.0002 | 0.31 | 0.28 ±0.23 | 1106 | 6.3 ±10.6 | 0.26 | 0.6 |
-| 0.0005 | 0.78 | 1.50 ±1.81 | 579 | 34.8 ±38.0 | 1.44 | 3.1 |
-| 0.001 | 1.55 | 6.73 ±5.26 | 93 | 92.1 ±59.8 | 3.80 | 12.9 |
-| 0.002 | 3.10 | **52.01 ±43.92** | 16 | **471.8 ±363.3** | 19.47 | 96.0 |
+| 0.0002 | 0.46 | 0.28 ±0.23 | 1106 | 6.3 ±10.6 | 0.26 | 0.6 |
+| 0.0005 | 1.15 | 1.50 ±1.81 | 579 | 34.8 ±38.0 | 1.44 | 3.1 |
+| 0.001 | 2.31 | 6.73 ±5.26 | 93 | 92.1 ±59.8 | 3.80 | 12.9 |
+| 0.002 | 4.61 | **52.01 ±43.92** | 16 | **471.8 ±363.3** | 19.47 | 96.0 |
 
 **resume** — continues from the last checkpoint
 
-| p | faults/pass | makespan | Mbit/s | redundant MB | reconnects |
+| p | faults/pass | makespan | Mbit/s | redundant MiB | reconnects |
 |---:|---:|---:|---:|---:|---:|
 | 0 | 0.00 | 0.86 ±0.22 | 260 | **0.0** | 0.0 |
-| 0.0002 | 0.31 | 1.21 ±0.69 | 230 | **0.0** | 0.5 |
-| 0.0005 | 0.78 | 1.05 ±0.66 | 236 | **0.0** | 1.7 |
-| 0.001 | 1.55 | 3.03 ±1.04 | 76 | **0.0** | 5.4 |
-| 0.002 | 3.10 | **3.33 ±3.10** | 98 | **0.0** | 8.0 |
+| 0.0002 | 0.46 | 1.21 ±0.69 | 230 | **0.0** | 0.5 |
+| 0.0005 | 1.15 | 1.05 ±0.66 | 236 | **0.0** | 1.7 |
+| 0.001 | 2.31 | 3.03 ±1.04 | 76 | **0.0** | 5.4 |
+| 0.002 | 4.61 | **3.33 ±3.10** | 98 | **0.0** | 8.0 |
 
 Mean ± standard deviation over 10 repeats.
 
 </details>
 
 **Where resume loses.** With no faults at all it costs **6.4× throughput** — 2384 → 375 Mbit/s —
-because every chunk is acknowledged and every checkpoint is fsync'd. The crossover is computable
-from those two measurements alone:
+mostly because it creates and renames a checkpoint file at the end of every file, and this topic is
+1,862 small ones. Restart's cost grows exponentially with transfer length, so past some fault rate it
+must lose. A simple model puts that point near p ≈ 0.0013, and measured throughput flips between
+p = 0.001 and p = 0.002. [The model and its limits](docs/BENCHMARKS.md#3-the-crossover-modelled-and-measured)
 
-```
-resume wins when   e^(C·p) > 6.4   ⇒   C·p > 1.85   ⇒   p ≈ 0.0012
-```
-
-Measured, the winner flips between p = 0.001 and p = 0.002. The prediction lands inside the
-interval, and the two were derived independently.
-
-**Limits of these numbers.** One wireless topology, three hosts, one subnet — "real network" and
+**Limits of these numbers.** The faults are synthetic: a server closing connections, on
+loopback only. One wireless topology, one subnet — "real network" and
 "wireless" cannot be separated from this data. The parallel speedup had not plateaued at K = 8,
 so 5.33× is a trend, not a ceiling. Loopback figures come from a laptop under WSL2 and vary
 run to run, which is why every cell carries a deviation.
@@ -231,25 +237,25 @@ shares a code path a flag might skip.
 | [`src/parallel/`](src/parallel/) | K connections, byte ranges | retries only the broken range |
 
 How much that costs in code is itself a result: adding fault handling to the 533-line baseline
-server changed **343 of its lines**, because the fault path threads through every send and every
+server added 174 lines and removed 182, because the fault path threads through every send and every
 partial write. **Resumability is not a feature you bolt on.**
 
 ## Decisions worth defending
 
 **A resuming client is not trusted.** It reports a position; the server takes
-`min(claimed, actually_sent)`. Clamping to *sent* rather than *acknowledged* is the tightest
-bound that is still safe — a client cannot hold bytes that were never transmitted — and it
-avoids re-sending data the client already has on disk.
-→ [`src/resume/server.c:505`](src/resume/server.c#L505)
+`min(claimed, actually_sent)`. A client cannot hold bytes that were never transmitted, so *sent* is
+the tightest bound the server can justify, and using it rather than *acknowledged* avoids re-sending data the client already has on disk.
+→ [`src/resume/server.c:534`](src/resume/server.c#L534)
 
 **Position is `(file_index, byte_offset)`, and finishing file 5 is `(6, 0)`.** Never `(5, size)`.
 If file 6 were zero-length the two would be indistinguishable, and a resume could skip or
-duplicate a file. One canonical form deletes the whole bug class — and the test corpus contains a
-zero-length file so a regression fails immediately.
+duplicate a file. The rule has to hold on both sides at every moment: the server once recorded
+`(5, size)` when a fault hit the last chunk of a file, and files were counted twice until a
+regression test pinned it.
 
 **`p` is per 16 KiB chunk, not per transfer.** This is what makes restart's cost *exponential* in
-transfer length while resume's stays linear in the number of faults, and therefore what makes the
-crossover computable rather than a constant factor.
+transfer length while resume's stays linear in the number of faults, so the two do not differ by a
+constant factor.
 → [`src/common/fault_inject.c`](src/common/fault_inject.c) — 54 lines
 
 **`connect()` is bounded, and resolves names.** A host that drops SYNs says nothing, and a
@@ -264,12 +270,12 @@ non-blocking against a deadline, which also removes the `EINTR`-retry trap: an i
 
 | | |
 |---|---|
-| Benchmark runs recorded | **392** — 340 loopback, 52 across three machines |
+| Benchmark runs recorded | **392** — 340 loopback, 52 over Wi-Fi (40 on three machines, 12 on two) |
 | Files received and CRC-verified | **2,935,076** |
 | CRC mismatches | **0** |
-| Redundant bytes, `resume` | **0**, at every fault rate tested |
-| Automated checks | **366** — 120 unit, 246 across four functional suites |
-| Sanitizers | ASan, UBSan, TSan — over a fault-injected transfer |
+| Redundant bytes read by a `resume` client | at most 32 KiB per run in the fault sweep, 80 KiB in any run |
+| Automated checks | **397** — 120 unit, 277 across four functional suites |
+| Sanitizers | ASan, UBSan, TSan — over `baseline`, and over `resume` and `parallel` with faults |
 | Fuzzing | payload readers, framing, name safety |
 | CI | gcc · clang · macOS client · containers · every push |
 
@@ -292,6 +298,10 @@ Stated here rather than left to be discovered.
 - **No authentication or encryption.** CRC-32 detects accidental corruption, not tampering.
   [Where TLS would attach](docs/SECURITY.md#if-this-were-to-be-deployed)
 - **IPv4 only.** The server binds `AF_INET`; the client resolves A records only.
+- **Not safe against power loss.** Nothing is synced by default, and `--fsync 1` syncs only the
+  checkpoint record. A final CRC check catches the damage and the topic is fetched again.
+- **`parallel` waits one round trip per file.** On many small files it is slower than `baseline`
+  at every K measured. Pipelining requests is the fix, and is not implemented.
 - **The parallel speedup had not plateaued at K = 8**, so that figure is a trend.
 - **One network topology was measured.**
 
