@@ -187,6 +187,63 @@ check_eq "the next run succeeds" "ok" "$(result_field "$WORK/damaged2.out" statu
 compare_trees "$ROOT/topic_beta" "$D" "output after the recovery"
 stop_server
 
+hdr "Enhanced - a topic name with a space can resume"
+SPR="$WORK/spaced_root"
+mkdir -p "$SPR/my  pets"
+head -c  40000 /dev/urandom > "$SPR/my  pets/a.bin"
+head -c 200000 /dev/urandom > "$SPR/my  pets/b.bin"
+# The longest legal file name, for the --chunk check further down.
+LONG=$(printf 'n%.0s' $(seq 1 251)).bin
+head -c 300 /dev/urandom > "$SPR/my  pets/$LONG"
+PORT=$(free_port 31600)
+"$BIN/server" "$PORT" "$SPR" 0.08 --seed 60 --quiet > "$WORK/srv_spaced.log" 2>&1 &
+SRV_PID=$!
+wait_port "$PORT" || bad "server for the spaced topic failed to listen"
+caught=0
+for try in $(seq 1 20); do
+    rm -rf "$WORK/spaced"
+    "$BIN/client" 127.0.0.1 "$PORT" "my  pets" "$WORK/spaced" 2 --quiet --retries 0 >/dev/null 2>&1
+    if grep -q '^c0=[1-9]' "$WORK/spaced/my  pets/.checkpoint" 2>/dev/null; then caught=1; break; fi
+done
+check_eq "a transfer stopped after its first item" "1" "$caught"
+"$BIN/client" 127.0.0.1 "$PORT" "my  pets" "$WORK/spaced" 2 --quiet > "$WORK/spaced.out" 2> "$WORK/spaced.err"
+check_eq "the next run succeeds" "ok" "$(result_field "$WORK/spaced.out" status)"
+check_eq "its checkpoint was accepted" "0" "$(grep -c malformed "$WORK/spaced.err")"
+got=$(result_field "$WORK/spaced.out" payload_bytes)
+if [ "${got:-240300}" -lt 240300 ]; then ok "it resumed: $got of 240300 bytes received"
+else bad "it started again from zero ($got bytes)"; fi
+compare_trees "$SPR/my  pets" "$WORK/spaced/my  pets" "output of a topic with spaces"
+stop_server
+
+hdr "Enhanced - a tiny --chunk still delivers the file list"
+# The output buffer was sized by --chunk alone, so a file-list entry could never
+# fit and the server sent empty lists for ever.
+PORT=$(free_port 31600)
+"$BIN/server" "$PORT" "$SPR" 0 --quiet --chunk 1 > "$WORK/srv_tiny.log" 2>&1 &
+SRV_PID=$!
+wait_port "$PORT" || bad "server with --chunk 1 failed to listen"
+timeout 60 "$BIN/client" 127.0.0.1 "$PORT" "my  pets" "$WORK/tiny" --quiet > "$WORK/tiny.out" 2>&1
+check_eq "client exit with --chunk 1" "0" "$?"
+compare_trees "$SPR/my  pets" "$WORK/tiny/my  pets" "--chunk 1 output, with a 255-byte file name"
+stop_server
+
+hdr "Enhanced - a server that freezes counts as a dropped connection"
+start_server 0 --chunk 512 --sndbuf 4096 || exit 1
+timeout 60 "$BIN/client" 127.0.0.1 "$PORT" topic_beta "$WORK/frozen" --quiet --rcvbuf 4096 \
+    --recv-timeout-ms 300 > "$WORK/frozen.out" 2> "$WORK/frozen.err" &
+CLI=$!
+until [ -f "$WORK/frozen/topic_beta/.checkpoint" ] || ! kill -0 "$CLI" 2>/dev/null; do :; done
+kill -STOP "$SRV_PID"
+sleep 1
+kill -CONT "$SRV_PID"
+if wait "$CLI"; then ok "client finished after the server came back"
+else bad "client did not recover from a frozen server"; tail -5 "$WORK/frozen.err"; fi
+if grep -q "no data from the server for 300 ms" "$WORK/frozen.err"; then ok "the silence was noticed"
+else bad "the silence was not reported"; fi
+compare_trees "$ROOT/topic_beta" "$WORK/frozen/topic_beta" "output after a frozen server"
+stop_server
+check_eq "one owner thread despite the reconnects" "1" "$(owner_threads "$SRVLOG")"
+
 hdr "Enhanced - a checkpoint describing a different plan is ignored"
 start_server 0 || exit 1
 "$BIN/client" 127.0.0.1 "$PORT" topic_gamma "$WORK/replan" --quiet >/dev/null 2>&1

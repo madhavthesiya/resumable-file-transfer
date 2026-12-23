@@ -113,7 +113,8 @@ int echeckpoint_load(const char *dir, echeckpoint_t *cp)
     unsigned long long sid = 0, split = 0;
     unsigned fc = 0, k = 0;
     char magic[32] = "", topic[MAX_KEY_LEN] = "";
-    if (sscanf(buf, "magic=%31s\nsession=%llx\ntopic=%63s\nfile_count=%u\n"
+    /* The topic is read up to the newline, not with %s: it may hold spaces. */
+    if (sscanf(buf, "magic=%31s\nsession=%llx\ntopic=%63[^\n]\nfile_count=%u\n"
                     "conns=%u\nsplit=%llu\n",
                magic, &sid, topic, &fc, &k, &split) != 6) {
         log_warn("checkpoint %s is malformed; ignoring it", final_path);

@@ -62,6 +62,7 @@ static struct {
     uint64_t    split_threshold;
     unsigned    max_retries;
     unsigned    backoff_ms;
+    unsigned    recv_timeo_ms;
     int         do_fsync;
     const char *log_path;
     const char *csv_path;
@@ -74,6 +75,7 @@ static struct {
     .split_threshold = DEFAULT_SPLIT_THRESHOLD,
     .max_retries     = DEFAULT_MAX_RETRIES,
     .backoff_ms      = DEFAULT_BACKOFF_MS_BASE,
+    .recv_timeo_ms   = DEFAULT_RECV_TIMEO_MS,
     .do_fsync        = 0,
     .log_path        = NULL,
     .csv_path        = NULL,
@@ -198,6 +200,9 @@ static int conn_open(conn_thread_t *t)
         net_set_nodelay(fd, 1);
     if (g_cfg.rcvbuf > 0)
         net_set_rcvbuf(fd, g_cfg.rcvbuf);
+    /* A server that freezes sends neither FIN nor RST, so without a limit
+     * this client would wait for ever. */
+    net_set_rcvtimeo(fd, (int)g_cfg.recv_timeo_ms);
 
     uint64_t wire = 0;
     if (t->index == 0) {
@@ -316,6 +321,9 @@ static item_rc fetch_item(conn_thread_t *t, const work_item_t *item,
             break;
         }
         if (r != IO_OK) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                log_warn("conn %u: no data from the server for %u ms; treating "
+                         "the connection as dropped", t->index, g_cfg.recv_timeo_ms);
             rc = ITEM_DROPPED;
             break;
         }
@@ -597,6 +605,9 @@ static int open_session(shared_t *sh, const echeckpoint_t *cp, filelist_t *fl,
         net_set_nodelay(fd, 1);
     if (g_cfg.rcvbuf > 0)
         net_set_rcvbuf(fd, g_cfg.rcvbuf);
+    /* A server that freezes sends neither FIN nor RST, so without a limit
+     * this client would wait for ever. */
+    net_set_rcvtimeo(fd, (int)g_cfg.recv_timeo_ms);
 
     if (cp) {
         if (send_req_session_resume(fd, cp->session_id, 0, 0, wire_tx) != IO_OK) {
@@ -708,6 +719,7 @@ int main(int argc, char **argv)
         { "conns",   OPT_INT,  &k_arg,                 "parallel connections, same as the K positional" },
         { "retries", OPT_UINT, &g_cfg.max_retries,     "maximum reconnection attempts per connection (default 500)" },
         { "backoff", OPT_UINT, &g_cfg.backoff_ms,      "initial backoff in ms, doubling to 500 (default 10)" },
+        { "recv-timeout-ms", OPT_UINT, &g_cfg.recv_timeo_ms, "treat this much silence from the server as a dropped connection (default 30000, 0 = never)" },
         { "fsync",   OPT_INT,  &g_cfg.do_fsync,        "1 to fsync each checkpoint record; file data is not synced (default 0)" },
         { "log",     OPT_STR,  &g_cfg.log_path,        "also append logs to this file" },
         { "csv",     OPT_STR,  &g_cfg.csv_path,        "append a result row to this CSV" },
@@ -916,6 +928,7 @@ int main(int argc, char **argv)
     if (success) {
         int fd = net_connect(ip, port);
         if (fd >= 0) {
+            net_set_rcvtimeo(fd, (int)g_cfg.recv_timeo_ms);
             uint64_t w = 0;
             if (send_req_attach(fd, sh.sid, 1, &w) == IO_OK) {
                 msg_hdr_t h;

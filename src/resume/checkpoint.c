@@ -112,9 +112,10 @@ int checkpoint_load(const char *dir, checkpoint_t *cp)
     unsigned long long sid = 0, off = 0;
     unsigned fc = 0, fi = 0;
     char magic[32] = "", topic[MAX_KEY_LEN] = "";
-    /* The %31s and %63s widths bound the scans to their destination buffers. */
+    /* The 31 and 63 widths bound the scans to their destination buffers.  The
+     * topic is read up to the newline, not with %s: a name may hold spaces. */
     if (sscanf(buf,
-               "magic=%31s\nsession=%llx\ntopic=%63s\nfile_count=%u\n"
+               "magic=%31s\nsession=%llx\ntopic=%63[^\n]\nfile_count=%u\n"
                "file_idx=%u\nbyte_offset=%llu\n",
                magic, &sid, topic, &fc, &fi, &off) != 6) {
         log_warn("checkpoint %s is malformed; ignoring it", final_path);
