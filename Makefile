@@ -95,6 +95,7 @@ sanitizers: dataset
 	$(call hdr,sanitizers: ASan + UBSan + TSan)
 	@./tests/test_sanitizers.sh baseline $(DATASET)/synthetic topic_alpha
 	@./tests/test_sanitizers.sh resume   $(DATASET)/synthetic topic_alpha 0.0005
+	@./tests/test_sanitizers.sh parallel $(DATASET)/synthetic topic_alpha 0.0005
 
 # ----------------------------------------------------------------- fuzz
 FUZZ_SECONDS ?= 30
