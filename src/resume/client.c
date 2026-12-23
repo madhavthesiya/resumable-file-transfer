@@ -25,6 +25,11 @@
  *    be rebuilt by re-reading the bytes already on disk (PROTOCOL.md 5.2.3).
  *    Without that the integrity check would be meaningless after any resume.
  *
+ *  - A CRC mismatch after a resume means the bytes already on disk, or the
+ *    checkpoint describing them, are wrong.  Keeping the checkpoint would make
+ *    every later run fail the same way, so it is discarded and the topic is
+ *    fetched once more from the start.
+ *
  *  - A file is finalised the moment its last byte arrives, not when the next
  *    RESP_FILE_INFO shows up.  That keeps the ACK the server receives - and so
  *    the position it would resume from - as current as possible.
@@ -77,6 +82,7 @@ typedef enum {
     ATT_OK = 0,
     ATT_DISCONNECT = 1,
     ATT_REJECTED = 2,     /* the server refused our resume: start fresh */
+    ATT_CORRUPT = 3,      /* a finished file failed its CRC             */
     ATT_FATAL = -1
 } attempt_rc;
 
@@ -445,7 +451,7 @@ static attempt_rc one_attempt(att_ctx_t *a, const checkpoint_t *cp)
             /* A zero-length file, or one already fully on disk, is complete the
              * moment it is announced. */
             if (a->cur.have >= a->cur.size) {
-                if (finalize_file(a) < 0) { rc = ATT_FATAL; break; }
+                if (finalize_file(a) < 0) { rc = ATT_CORRUPT; break; }
             }
             continue;
         }
@@ -471,7 +477,7 @@ static attempt_rc one_attempt(att_ctx_t *a, const checkpoint_t *cp)
             if (a->cur.have >= a->cur.size) {
                 /* Finalise as soon as the last byte lands, so the position the
                  * server would resume from is as fresh as possible. */
-                if (finalize_file(a) < 0) { rc = ATT_FATAL; break; }
+                if (finalize_file(a) < 0) { rc = ATT_CORRUPT; break; }
             } else if (a->ckpt_since >= g_cfg.ckpt_interval) {
                 save_and_ack(a, a->next_idx, a->cur.have);
             }
@@ -528,7 +534,7 @@ int main(int argc, char **argv)
         { "ckpt",    OPT_UINT, &g_cfg.ckpt_interval, "checkpoint every N bytes (default 65536)" },
         { "retries", OPT_UINT, &g_cfg.max_retries,   "maximum reconnection attempts (default 500)" },
         { "backoff", OPT_UINT, &g_cfg.backoff_ms,    "initial backoff in ms, doubling to 500 (default 10)" },
-        { "fsync",   OPT_INT,  &g_cfg.do_fsync,      "1 to fsync each checkpoint (slower, power-loss safe)" },
+        { "fsync",   OPT_INT,  &g_cfg.do_fsync,      "1 to fsync each checkpoint record; file data is not synced (default 0)" },
         { "log",     OPT_STR,  &g_cfg.log_path,      "also append logs to this file" },
         { "csv",     OPT_STR,  &g_cfg.csv_path,      "append a result row to this CSV" },
         { "label",   OPT_STR,  &g_cfg.label,         "tag copied into the CSV row" },
@@ -590,6 +596,7 @@ int main(int argc, char **argv)
     memset(&tot, 0, sizeof tot);
     double   t0 = mono_now();
     unsigned attempts = 0, reconnects = 0, rejects = 0, resumes = 0;
+    unsigned corrupt_restarts = 0;
     attempt_rc rc = ATT_FATAL;
 
     for (;;) {
@@ -639,6 +646,29 @@ int main(int argc, char **argv)
             log_error("attempt %u failed permanently; not retrying", attempts);
             break;
         }
+        if (rc == ATT_CORRUPT) {
+            /* Whatever happens next, the checkpoint must not survive: it vouches
+             * for bytes that have just been shown to be wrong. */
+            int resumed = have_cp;
+            checkpoint_remove(outdir);
+            have_cp = 0;
+            if (!resumed || corrupt_restarts > 0) {
+                /* Nothing on this disk was reused, so fetching the same bytes
+                 * again would fail the same way. */
+                log_error("the data does not match the server's checksum even "
+                          "without a resume; giving up");
+                break;
+            }
+            /* Restart the whole topic, not just this file: earlier files were
+             * verified when they arrived, but on a disk that has already lost
+             * or altered data that proves little.  Restart rather than guess. */
+            corrupt_restarts++;
+            tot.files_done = tot.crc_ok = tot.crc_fail = 0;
+            tot.useful_bytes = 0;
+            log_warn("the local copy or its checkpoint is damaged; discarding "
+                     "both and starting over once");
+            continue;
+        }
         if (rc == ATT_REJECTED) {
             /* Fall back to a fresh session, as PROTOCOL.md 5.2.2 prescribes. */
             rejects++;
@@ -672,7 +702,12 @@ int main(int argc, char **argv)
     /* Redundant bytes: data that arrived but did not survive into the output.
      * With session management this should only ever be the tail of the chunk
      * that was in flight when a fault hit, plus at most one checkpoint
-     * interval - not a whole attempt, as in Case 1. */
+     * interval - not a whole attempt, as in Case 1.  (After a damaged local
+     * copy has been discarded it also includes everything fetched before.)
+     *
+     * This counts what this process read.  Bytes that were still in the socket
+     * buffer when a connection was reset never got here; the server's own
+     * "redundant" figure includes them. */
     uint64_t redundant = tot.payload_rx > tot.useful_bytes
                        ? tot.payload_rx - tot.useful_bytes : 0;
     double goodput = elapsed > 0.0 ? (double)tot.useful_bytes * 8.0 / elapsed / 1e6 : 0.0;

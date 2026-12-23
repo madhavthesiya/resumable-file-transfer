@@ -139,9 +139,10 @@ int session_mark_sent(session_table_t *t, uint64_t id, uint32_t file_idx,
 /* ---- per-connection range bookkeeping (Enhanced only) ------------------ */
 
 /* Start (or restart) connection `ci` on the work item [start,end) of `file_idx`,
- * and report the offset it should actually begin at: the later of `start` and
- * whatever that same work item had already reached, so a re-issued REQ_RANGE
- * after a fault does not re-send from scratch.  Returns 0 on success. */
+ * and report the offset it should actually begin at: the earlier of `start` and
+ * whatever that same work item had already reached.  The recorded position can
+ * run ahead of what the client received, so taking the later one would leave a
+ * hole (see session.c).  Returns 0 on success. */
 int session_range_begin(session_table_t *t, uint64_t id, uint32_t ci,
                         uint32_t file_idx, uint64_t start, uint64_t end,
                         uint64_t *begin_at);

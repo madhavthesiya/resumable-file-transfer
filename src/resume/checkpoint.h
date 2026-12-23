@@ -21,8 +21,9 @@
  * the record robust against the client process being killed - which is the
  * failure this project injects and tests - but not against the machine losing
  * power, and it avoids roughly one fsync per 64 KiB (about 940 of them on a
- * 60 MB topic).  Pass a non-zero do_fsync to trade the speed for power-loss
- * durability.
+ * 60 MB topic).  A non-zero do_fsync flushes the record itself.  That alone is
+ * not power-loss safety: the file data it describes, and the directory entry,
+ * are still not flushed, so the CRC check remains the last line of defence.
  *
  * THE POSITION IT STORES
  * ----------------------

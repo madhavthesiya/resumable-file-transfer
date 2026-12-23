@@ -204,6 +204,128 @@ else
 fi
 stop_server
 
+# ---- regressions ------------------------------------------------------------
+# These need files of known sizes, so they serve small trees of their own.
+
+serve_tree() {                         # serve_tree <root> <p> [extra args...]
+    local root=$1 p=$2; shift 2
+    PORT=$(free_port 30600)
+    SRVLOG="$WORK/srv_tree.log"
+    "$BIN/server" "$PORT" "$root" "$p" "$@" > "$SRVLOG" 2>&1 &
+    SRV_PID=$!
+    wait_port "$PORT" || { bad "server for $root failed to listen"; tail -5 "$SRVLOG"; return 1; }
+}
+
+hdr "Case 2 - a fault on the last chunk of a file does not count it twice"
+# The server used to record "file 0, offset <size>" where the client says
+# "file 1, offset 0".  The output was right; files, useful_bytes and crc_ok
+# were not.  Faults are seeded, so these three runs always hit that boundary.
+PETS="$WORK/pets_root"; mkdir -p "$PETS/pets"
+head -c 40000  /dev/urandom > "$PETS/pets/cat.jpg"
+head -c 200000 /dev/urandom > "$PETS/pets/dog.jpg"
+: > "$PETS/pets/empty.txt"
+boundary=0
+for seed in 8 13 18; do
+    serve_tree "$PETS" 0.08 --quiet --seed "$seed" || exit 1
+    "$BIN/client" 127.0.0.1 "$PORT" pets "$WORK/eof$seed" --quiet --backoff 1 \
+        > "$WORK/eof$seed.out" 2>&1
+    check_eq "seed $seed: client exit status" "0" "$?"
+    check_eq "seed $seed: files counted once" "3" "$(result_field "$WORK/eof$seed.out" files)"
+    check_eq "seed $seed: useful bytes equal the topic size" "240000" \
+             "$(result_field "$WORK/eof$seed.out" useful_bytes)"
+    grep -qE 'offset (40000/40000|200000/200000)' "$SRVLOG" && boundary=$((boundary+1))
+    if grep -q "clamping to what was sent" "$SRVLOG"; then
+        bad "seed $seed: an honest client was clamped"
+    else
+        ok "seed $seed: the honest claim was accepted as it stood"
+    fi
+    stop_server
+done
+# Guards the test itself: without a boundary fault the checks above prove nothing.
+check_eq "every seed really faulted at an end of file" "3" "$boundary"
+
+hdr "Case 2 - a claim beyond what was sent is clamped"
+BIGR="$WORK/big_root"; mkdir -p "$BIGR/big"
+head -c 8000000 /dev/urandom > "$BIGR/big/a.bin"
+head -c 4000000 /dev/urandom > "$BIGR/big/z.bin"
+serve_tree "$BIGR" 0 --quiet --sndbuf 4096 || exit 1
+got=$(python3 - "$PORT" <<'PY'
+import socket, struct, sys
+port = int(sys.argv[1])
+def conn():
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    s.settimeout(5); s.connect(("127.0.0.1", port)); return s
+def msg(s):
+    def exact(n):
+        b = b""
+        while len(b) < n:
+            k = s.recv(n - len(b))
+            if not k: raise EOFError
+            b += k
+        return b
+    t, _, n = struct.unpack(">BBI", exact(6)); return t, exact(n)
+s = conn(); s.sendall(struct.pack(">BBIH", 0x10, 0, 5, 3) + b"big")
+sid = msg(s)[1][:8]
+while msg(s)[0] != 0x04: pass                    # one data chunk is enough
+s.close()
+claim = 7999999
+s = conn(); s.sendall(struct.pack(">BBI", 0x12, 0, 20) + sid + struct.pack(">IQ", 0, claim))
+_, idx, off = struct.unpack(">QIQ", msg(s)[1])
+print("clamped" if idx == 0 and 0 < off < claim else "idx=%d off=%d" % (idx, off))
+PY
+)
+check_eq "a forged position is pulled back to what was sent" "clamped" "$got"
+stop_server
+
+hdr "Case 2 - damaged local data is discarded instead of failing for ever"
+# The checkpoint says the first bytes of a.bin are good; they are not.  Without
+# a recovery path every later run would resume, fail the CRC and stop.  Small
+# buffers keep the server mid-topic, so its session is still alive.
+serve_tree "$BIGR" 0 --quiet --chunk 1024 --sndbuf 4096 || exit 1
+D="$WORK/damaged/big"; caught=0
+for try in 1 2 3 4 5; do
+    rm -rf "$WORK/damaged"
+    "$BIN/client" 127.0.0.1 "$PORT" big "$WORK/damaged" --quiet --rcvbuf 4096 >/dev/null 2>&1 &
+    CLI=$!
+    until [ -f "$D/.checkpoint" ] || ! kill -0 "$CLI" 2>/dev/null; do :; done
+    kill -9 "$CLI" 2>/dev/null; wait "$CLI" 2>/dev/null
+    if grep -q '^file_idx=0$' "$D/.checkpoint" 2>/dev/null; then caught=1; break; fi
+done
+check_eq "client was killed inside the first file" "1" "$caught"
+printf 'XXXX' | dd of="$D/a.bin" bs=1 seek=100 conv=notrunc 2>/dev/null
+"$BIN/client" 127.0.0.1 "$PORT" big "$WORK/damaged" > "$WORK/damaged.out" 2> "$WORK/damaged.err"
+check_eq "client recovers from damaged local data" "0" "$?"
+check_eq "exactly one CRC mismatch was seen" "1" "$(grep -c 'CRC mismatch' "$WORK/damaged.err")"
+check_eq "files reported after the recovery" "2" "$(result_field "$WORK/damaged.out" files)"
+compare_trees "$BIGR/big" "$WORK/damaged/big" "output after the recovery"
+
+# When the server's own copy is wrong a retry cannot help: fail once, cleanly.
+printf 'XXXX' | dd of="$BIGR/big/a.bin" bs=1 seek=100 conv=notrunc 2>/dev/null
+timeout 60 "$BIN/client" 127.0.0.1 "$PORT" big "$WORK/badsrv" > "$WORK/badsrv.out" 2> "$WORK/badsrv.err"
+check_eq "a file changed on the server is a failure" "1" "$?"
+check_eq "it is not fetched again and again" "1" "$(result_field "$WORK/badsrv.out" attempts)"
+if [ -f "$WORK/badsrv/big/.checkpoint" ]; then bad "the failed run left a checkpoint behind"
+else ok "the failed run left no checkpoint behind"; fi
+stop_server
+
+hdr "Case 2 - a connection that sends no request is dropped"
+start_server 0 --quiet --first-msg-ms 500 || exit 1
+took=$(python3 - "$PORT" <<'PY'
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1]))); s.settimeout(5)
+t = time.monotonic()
+try:
+    s.recv(1); print(int((time.monotonic() - t) * 1000))
+except socket.timeout:
+    print(99999)
+PY
+)
+if [ "$took" -ge 400 ] && [ "$took" -lt 3000 ]; then ok "silent peer dropped after $took ms (limit 500)"
+else bad "silent peer was not dropped near its 500 ms limit ($took ms)"; fi
+"$BIN/client" 127.0.0.1 "$PORT" topic_gamma "$WORK/afterdrop" --quiet > "$WORK/afterdrop.out" 2>&1
+check_eq "a normal client still works" "ok" "$(result_field "$WORK/afterdrop.out" status)"
+stop_server
+
 hdr "Case 2 - concurrent clients with faults"
 start_server 0.003 --quiet --seed 99 || exit 1
 pids=(); n=4

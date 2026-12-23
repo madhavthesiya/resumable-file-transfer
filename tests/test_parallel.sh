@@ -161,6 +161,32 @@ fi
 compare_trees "$ROOT/topic_beta" "$WORK/kill/topic_beta" "resumed-after-kill output"
 stop_server
 
+hdr "Enhanced - damaged local data does not fail for ever"
+# Connection 0 has finished at least one item, so the checkpoint vouches for the
+# whole of file 0.  Damage it: the next run must fail its CRC, and must drop the
+# checkpoint so that the run after it starts clean.
+start_server 0 --chunk 512 --sndbuf 4096 || exit 1
+D="$WORK/damaged/topic_beta"; caught=0
+for try in 1 2 3 4 5; do
+    rm -rf "$WORK/damaged"
+    "$BIN/client" 127.0.0.1 "$PORT" topic_beta "$WORK/damaged" --quiet --rcvbuf 4096 >/dev/null 2>&1 &
+    CLI=$!
+    until grep -q '^c0=[1-9]' "$D/.checkpoint" 2>/dev/null || ! kill -0 "$CLI" 2>/dev/null; do :; done
+    kill -9 "$CLI" 2>/dev/null; wait "$CLI" 2>/dev/null
+    if [ -f "$D/.checkpoint" ]; then caught=1; break; fi
+done
+check_eq "client was killed with a checkpoint on disk" "1" "$caught"
+first=$(find "$ROOT/topic_beta" -type f -size +0 -printf '%P\n' | LC_ALL=C sort | head -1)
+printf '\377\000\377\000' | dd of="$D/$first" bs=1 seek=0 conv=notrunc 2>/dev/null
+"$BIN/client" 127.0.0.1 "$PORT" topic_beta "$WORK/damaged" --quiet > "$WORK/damaged1.out" 2>&1
+check_eq "the damage is detected" "1" "$(result_field "$WORK/damaged1.out" crc_fail)"
+if [ -f "$D/.checkpoint" ]; then bad "the checkpoint that vouched for the damage was kept"
+else ok "the checkpoint that vouched for the damage was discarded"; fi
+"$BIN/client" 127.0.0.1 "$PORT" topic_beta "$WORK/damaged" --quiet > "$WORK/damaged2.out" 2>&1
+check_eq "the next run succeeds" "ok" "$(result_field "$WORK/damaged2.out" status)"
+compare_trees "$ROOT/topic_beta" "$D" "output after the recovery"
+stop_server
+
 hdr "Enhanced - a checkpoint describing a different plan is ignored"
 start_server 0 || exit 1
 "$BIN/client" 127.0.0.1 "$PORT" topic_gamma "$WORK/replan" --quiet >/dev/null 2>&1

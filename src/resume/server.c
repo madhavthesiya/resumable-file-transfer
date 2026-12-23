@@ -25,10 +25,10 @@
  *   - at each file boundary the worker sends RESP_CHECKPOINT, giving the client
  *     a file-level progress confirmation independent of its own byte counting.
  *
- * The resume offset is min(what the client claims, what the client has
- * confirmed), compared lexicographically over (file_idx, offset).  The server
- * never trusts a claim that runs ahead of its own record - see PROTOCOL.md
- * section 5.2.2 for why that bias is the safe one.
+ * The resume offset is min(what the client claims, what this session has
+ * sent), compared lexicographically over (file_idx, offset).  The server never
+ * trusts a claim that runs ahead of its own record - see PROTOCOL.md section
+ * 5.2.2 for why that bias is the safe one.
  */
 #include "session.h"
 
@@ -60,6 +60,7 @@
 static struct {
     unsigned    chunk_size;
     unsigned    idle_sec;
+    unsigned    first_msg_ms;
     int         nodelay;
     int         sndbuf;
     unsigned    seed;
@@ -70,6 +71,7 @@ static struct {
 } g_cfg = {
     .chunk_size = DEFAULT_CHUNK_SIZE,
     .idle_sec   = DEFAULT_SESSION_IDLE_SEC,
+    .first_msg_ms = DEFAULT_HANDSHAKE_TIMEO_MS,
     .nodelay    = 1,
     .sndbuf     = 0,
     .seed       = 0,
@@ -312,7 +314,16 @@ static stream_rc send_file_from(conn_ctx_t *c, const topic_t *tp, size_t idx,
         }
         off           += (uint64_t)n;
         c->payload_tx += (uint64_t)n;
-        session_mark_sent(&g_sessions, c->sid, (uint32_t)idx, off, (uint64_t)n);
+
+        /* Finishing file i is recorded as (i+1, 0), never (i, size): that is the
+         * only spelling the client uses (PROTOCOL.md 5.2.1).  A fault can fire
+         * before stream_topic() advances the mark, so it has to be right here,
+         * or an honest claim of (i+1, 0) would look like it runs ahead and file
+         * i would be sent and counted twice. */
+        int file_done = (off >= fe->size);
+        session_mark_sent(&g_sessions, c->sid,
+                          (uint32_t)(file_done ? idx + 1 : idx),
+                          file_done ? 0 : off, (uint64_t)n);
 
         if (++c->chunks_since_drain >= ACK_DRAIN_EVERY_CHUNKS) {
             c->chunks_since_drain = 0;
@@ -391,6 +402,9 @@ static int read_first(conn_ctx_t *c, msg_hdr_t *h, uint8_t *pay, size_t paycap)
     if (rc != IO_OK) {
         if (rc == IO_EOF)
             log_info("%s: closed before sending a request", c->peer);
+        else if (errno == EAGAIN || errno == EWOULDBLOCK)
+            log_warn("%s: no request within %u ms; dropping the connection",
+                     c->peer, g_cfg.first_msg_ms);
         else
             log_warn("%s: error reading the first header: %s", c->peer, strerror(errno));
         return -1;
@@ -552,8 +566,13 @@ static int serve_conn(conn_ctx_t *c)
 
     msg_hdr_t h;
     uint8_t pay[2 + MAX_KEY_LEN > SZ_REQ_RESUME ? 2 + MAX_KEY_LEN : SZ_REQ_RESUME];
+    /* A peer that connects and says nothing would otherwise hold this thread
+     * for as long as it liked.  The limit covers the request only: it is lifted
+     * before streaming, where a quiet client is normal. */
+    net_set_rcvtimeo(c->fd, (int)g_cfg.first_msg_ms);
     if (read_first(c, &h, pay, sizeof pay) < 0)
         return 0;
+    net_set_rcvtimeo(c->fd, 0);
 
     const topic_t *tp = NULL;
     stream_rc rc;
@@ -740,6 +759,8 @@ int main(int argc, char **argv)
     const opt_spec_t specs[] = {
         { "chunk",   OPT_UINT, &g_cfg.chunk_size, "file data bytes per message (default 16384)" },
         { "idle",    OPT_UINT, &g_cfg.idle_sec,   "evict a session after this many idle seconds (default 60)" },
+        { "first-msg-ms", OPT_UINT, &g_cfg.first_msg_ms,
+          "drop a connection that sends no request for this long (default 5000, 0 = never)" },
         { "nodelay", OPT_INT,  &g_cfg.nodelay,    "1 to disable Nagle, 0 to leave it on (default 1)" },
         { "sndbuf",  OPT_INT,  &g_cfg.sndbuf,     "SO_SNDBUF in bytes (default: kernel's)" },
         { "seed",    OPT_UINT, &g_cfg.seed,       "pin the fault-injection seed for a reproducible run" },

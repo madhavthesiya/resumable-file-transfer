@@ -708,7 +708,7 @@ int main(int argc, char **argv)
         { "conns",   OPT_INT,  &k_arg,                 "parallel connections, same as the K positional" },
         { "retries", OPT_UINT, &g_cfg.max_retries,     "maximum reconnection attempts per connection (default 500)" },
         { "backoff", OPT_UINT, &g_cfg.backoff_ms,      "initial backoff in ms, doubling to 500 (default 10)" },
-        { "fsync",   OPT_INT,  &g_cfg.do_fsync,        "1 to fsync each checkpoint (slower, power-loss safe)" },
+        { "fsync",   OPT_INT,  &g_cfg.do_fsync,        "1 to fsync each checkpoint record; file data is not synced (default 0)" },
         { "log",     OPT_STR,  &g_cfg.log_path,        "also append logs to this file" },
         { "csv",     OPT_STR,  &g_cfg.csv_path,        "append a result row to this CSV" },
         { "label",   OPT_STR,  &g_cfg.label,           "tag copied into the CSV row" },
@@ -929,6 +929,12 @@ int main(int argc, char **argv)
             close(fd);
         }
         echeckpoint_remove(outdir);
+    } else if (crc_fail > 0) {
+        /* Every range arrived, yet a file is wrong: the bytes a checkpoint
+         * vouched for are not the bytes on disk.  Keeping the checkpoint would
+         * make the next run skip straight to the same failure. */
+        echeckpoint_remove(outdir);
+        log_error("discarded the checkpoint; run again to fetch a fresh copy");
     }
 
     double total_secs = mono_now() - t_start;
