@@ -158,7 +158,9 @@ if kill -0 "$CLI" 2>/dev/null; then ok "client still running after the server di
 else bad "client exited before the server was restarted"; fi
 sleep 0.3
 # Bring it back on the same port; the client must find it by itself.
-"$BIN/server" "$CRASH_PORT" "$ROOT" 0 --quiet > "$WORK/srv_restart.log" 2>&1 &
+# Same buffer sizes as before the crash: large segments into the client's 4 KiB
+# receive buffer make the transfer crawl.
+"$BIN/server" "$CRASH_PORT" "$ROOT" 0 --quiet --chunk 512 --sndbuf 4096 > "$WORK/srv_restart.log" 2>&1 &
 SRV_PID=$!
 wait_port "$CRASH_PORT" || bad "restarted server failed to listen"
 note "server restarted on the same port"

@@ -18,7 +18,7 @@ rather than vendored, so a fresh clone needs no download and no setup step.
 git clone https://github.com/madhavthesiya/resumable-file-transfer.git
 cd resumable-file-transfer
 make                      # all four implementations
-make test                 # 439 checks
+make test                 # 442 checks
 make check                # test + sanitizers + fuzz, as CI runs it
 ```
 

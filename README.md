@@ -73,7 +73,7 @@ over Wi-Fi, gave very different answers, wrong in opposite directions.
     </td>
     <td valign="top">
       <b>Tested by trying to break it</b><br>
-      439 checks, ASan/UBSan/TSan, and a fuzzer against the three decoders that consume bytes a stranger chose. All on every push. <a href="#correctness">Details</a>
+      442 checks, ASan/UBSan/TSan, and a fuzzer against the three decoders that consume bytes a stranger chose. All on every push. <a href="#correctness">Details</a>
     </td>
   </tr>
   <tr>
@@ -101,7 +101,7 @@ A C11 compiler and Python 3. Nothing else — the test corpus is generated, not 
 git clone https://github.com/madhavthesiya/resumable-file-transfer.git
 cd resumable-file-transfer
 make                 # builds all four implementations
-make test            # generates a corpus, runs 439 checks
+make test            # generates a corpus, runs 442 checks
 ```
 
 Move some files:
@@ -274,7 +274,7 @@ non-blocking against a deadline, which also removes the `EINTR`-retry trap: an i
 | Files received and CRC-verified | **2,935,076** |
 | CRC mismatches | **0** |
 | Redundant bytes read by a `resume` client | at most 32 KiB per run in the fault sweep, 80 KiB in any run |
-| Automated checks | **439** — 120 unit, 319 across four functional suites |
+| Automated checks | **442** — 120 unit, 322 across four functional suites |
 | Sanitizers | ASan, UBSan, TSan — over `baseline`, and over `resume` and `parallel` with faults |
 | Fuzzing | payload readers, framing, name safety |
 | CI | gcc · clang · macOS client · containers · every push |

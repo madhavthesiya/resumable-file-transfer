@@ -349,7 +349,7 @@ for i in $(seq 1 500); do
 done
 check_eq "the client had finished some files" "1" "$mid"
 kill -9 "$SRV_PID" 2>/dev/null; wait "$SRV_PID" 2>/dev/null
-"$BIN/server" "$RPORT" "$ROOT" 0 --quiet > "$WORK/srv_again.log" 2>&1 &
+"$BIN/server" "$RPORT" "$ROOT" 0 --quiet --chunk 512 --sndbuf 4096 > "$WORK/srv_again.log" 2>&1 &
 SRV_PID=$!
 wait_port "$RPORT" || bad "restarted server failed to listen"
 wait "$CLI"
@@ -383,6 +383,62 @@ rec=$(result_field "$WORK/frozen.out" reconnects)
 if [ "${rec:-0}" -ge 1 ]; then ok "it reconnected and resumed ($rec reconnect(s))"
 else bad "it never reconnected"; fi
 compare_trees "$ROOT/topic_beta" "$WORK/frozen/topic_beta" "output after a frozen server"
+stop_server
+
+hdr "Case 2 - a slow client gets all its data, and keeps its session until then"
+# The whole topic fits into the socket buffers, so the server is done sending
+# long before this client has read it.  The server used to close after 500 ms
+# of silence and forget the session: the next ACK was answered with a reset, the
+# buffered data was lost, and a resume was refused.
+SLOW="$WORK/slow_root"; mkdir -p "$SLOW/slow"
+head -c 100000 /dev/urandom > "$SLOW/slow/a.bin"
+serve_tree "$SLOW" 0 --quiet --sndbuf 400000 || exit 1
+got=$(python3 - "$PORT" <<'PY'
+import socket, struct, sys, time
+port = int(sys.argv[1])
+def exact(s, n):
+    b = b""
+    while len(b) < n:
+        k = s.recv(n - len(b))
+        if not k: raise EOFError
+        b += k
+    return b
+def msg(s):
+    t, _, n = struct.unpack(">BBI", exact(s, 6)); return t, exact(s, n)
+def start(rcvbuf=0):
+    s = socket.socket(); s.settimeout(5)
+    if rcvbuf: s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+    s.connect(("127.0.0.1", port))
+    s.sendall(struct.pack(">BBIH", 0x10, 0, 6, 4) + b"slow"); return s, msg(s)[1][:8]
+def ack(sid): return struct.pack(">BBI", 0x15, 0, 20) + sid + struct.pack(">IQ", 0, 16384)
+# 1. Two pauses longer than the old limit, with an ACK after each.
+s, sid = start(); data = 0; end = "reset"
+try:
+    for _ in range(2):
+        time.sleep(0.8); s.sendall(ack(sid))
+    time.sleep(0.2)
+    while True:
+        t, p = msg(s)
+        if t == 0x04: data += len(p)
+        if t == 0x05: end = "done"; break
+except (OSError, EOFError): pass
+s.close()
+def resume(sid):
+    time.sleep(0.3)
+    s = socket.create_connection(("127.0.0.1", port)); s.settimeout(5)
+    s.sendall(struct.pack(">BBI", 0x12, 0, 20) + sid + struct.pack(">IQ", 0, 16384))
+    idx = struct.unpack(">QIQ", msg(s)[1])[1]
+    return "refused" if idx == 0xffffffff else "resumed"
+# 2. Drop the connection with everything still unread, then resume.
+s, sid = start(); time.sleep(0.8); s.close(); r2 = resume(sid)
+# 3. Say goodbye (FIN) while most of the data has not even arrived, then resume.
+k, sid = start(4096); time.sleep(0.8); k.shutdown(socket.SHUT_WR); r3 = resume(sid)
+print("%s %d,%s,%s" % (end, data, r2, r3))
+PY
+)
+check_eq "a slow reader receives everything" "done 100000" "$(echo "$got" | cut -d, -f1)"
+check_eq "a client that dropped with unread data can resume" "resumed" "$(echo "$got" | cut -d, -f2)"
+check_eq "a client that closed before the data arrived can resume" "resumed" "$(echo "$got" | cut -d, -f3)"
 stop_server
 
 hdr "Case 2 - a connection that sends no request is dropped"

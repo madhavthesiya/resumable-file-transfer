@@ -42,12 +42,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/sockios.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -56,6 +58,10 @@
  * couple of ACKs are ever outstanding while costing one extra syscall per
  * 64 KiB instead of one per chunk. */
 #define ACK_DRAIN_EVERY_CHUNKS 4
+
+/* After RESP_DONE: how long the client may stay silent before the server stops
+ * waiting for it to close.  A slow client is still reading buffered data then. */
+#define CLOSE_WAIT_MS 30000
 
 static struct {
     unsigned    chunk_size;
@@ -560,7 +566,7 @@ static stream_rc handle_resume(conn_ctx_t *c, const uint8_t *pay, uint32_t len,
 }
 
 /* Serve one connection.  Returns 1 if a fault was injected on it. */
-static int serve_conn(conn_ctx_t *c)
+static stream_rc serve_conn(conn_ctx_t *c)
 {
     double t0 = mono_now();
 
@@ -571,7 +577,7 @@ static int serve_conn(conn_ctx_t *c)
      * before streaming, where a quiet client is normal. */
     net_set_rcvtimeo(c->fd, (int)g_cfg.first_msg_ms);
     if (read_first(c, &h, pay, sizeof pay) < 0)
-        return 0;
+        return STREAM_ERROR;
     net_set_rcvtimeo(c->fd, 0);
 
     const topic_t *tp = NULL;
@@ -585,7 +591,7 @@ static int serve_conn(conn_ctx_t *c)
                  c->peer, msg_type_name(h.type));
         send_resp_error(c->fd, ERR_BAD_REQUEST,
                         "expected REQ_SESSION_START or REQ_SESSION_RESUME");
-        return 0;
+        return STREAM_ERROR;
     }
 
     double elapsed = mono_now() - t0;
@@ -593,8 +599,9 @@ static int serve_conn(conn_ctx_t *c)
                         : (rc == STREAM_FAULT) ? "fault" : "error";
 
     if (rc == STREAM_DONE && tp) {
-        /* The session is finished, so its record can go.  Redundant bytes are
-         * simply everything this session sent beyond the topic's real size. */
+        /* Everything is sent, but the client may still be reading it: the record
+         * goes only once the client has closed (see finish_conn).  Redundant
+         * bytes are what this session sent beyond the topic's real size. */
         session_t snap;
         uint64_t sent = 0;
         if (session_snapshot(&g_sessions, c->sid, &snap) == 0)
@@ -605,7 +612,6 @@ static int serve_conn(conn_ctx_t *c)
                  c->peer, (unsigned long long)c->sid, tp->key,
                  (unsigned long long)sent, (unsigned long long)redundant,
                  snap.resumes, snap.faults, elapsed);
-        session_destroy(&g_sessions, c->sid);
     } else if (rc == STREAM_FAULT) {
         /* The session record stays: that is the entire point of Case 2. */
         log_info("%s: session %016llx kept for resume after a fault (%llu bytes "
@@ -624,7 +630,7 @@ static int serve_conn(conn_ctx_t *c)
                    (unsigned long long)c->fault.checks,
                    (unsigned long long)c->fault.fires);
 
-    return rc == STREAM_FAULT;
+    return rc;
 }
 
 /* --------------------------- accept loop ------------------------------- */
@@ -644,7 +650,7 @@ static conn_ctx_t *ctx_new(int fd)
 }
 
 /* Close a healthy connection the careful way: half-close our sending side,
- * then read until the peer closes too (bounded by a short timeout), and only
+ * then read until the peer closes too (bounded by a timeout), and only
  * then close.
  *
  * This matters, and getting it wrong caused a real bug during development.  In
@@ -655,37 +661,63 @@ static conn_ctx_t *ctx_new(int fd)
  * whatever is in its receive buffer - including the RESP_DONE the server had
  * just sent.  The client then saw ECONNRESET instead of a completed transfer
  * and retried the whole topic, at p = 0, forever.  Draining first keeps the
- * shutdown an orderly FIN so the client reliably sees RESP_DONE. */
-static void graceful_close(int fd)
+ * shutdown an orderly FIN so the client reliably sees RESP_DONE.
+ *
+ * The timeout matters as well.  RESP_DONE has only been handed to the kernel;
+ * on a slow link the client may need many seconds to read what is buffered, and
+ * may be silent between two ACKs.  Closing then makes its next ACK hit a closed
+ * socket, which again answers with RST and destroys the rest of the data.
+ *
+ * Returns 1 if the client closed after receiving everything, otherwise 0. */
+static int graceful_close(conn_ctx_t *c, int done)
 {
-    shutdown(fd, SHUT_WR);
-    net_set_rcvtimeo(fd, 500);
+    shutdown(c->fd, SHUT_WR);
+    net_set_rcvtimeo(c->fd, done ? CLOSE_WAIT_MS : 500);
     char sink[4096];
+    int closed = 0;
     for (;;) {
-        ssize_t n = recv(fd, sink, sizeof sink, 0);
-        if (n > 0)
-            continue;                 /* trailing ACKs: read and discard */
+        ssize_t n = recv(c->fd, sink, sizeof sink, 0);
+        if (n > 0) {
+            /* Trailing ACKs: discard them, but they show the client is alive,
+             * so keep its session from being evicted.  Zero bytes at position
+             * (0,0) only refreshes the activity time. */
+            if (done)
+                session_mark_sent(&g_sessions, c->sid, 0, 0, 0);
+            continue;
+        }
         if (n < 0 && errno == EINTR)
             continue;
+        /* EOF alone does not prove delivery: the client may have given up with
+         * data still on the way.  SIOCOUTQ counts what its TCP has not yet
+         * acknowledged; our own FIN may account for one. */
+        int unacked;
+        closed = n == 0 && ioctl(c->fd, SIOCOUTQ, &unacked) == 0 && unacked <= 1;
         break;                        /* EOF, timeout, or error: done */
     }
-    close(fd);
+    close(c->fd);
+    return closed;
 }
 
-static void finish_conn(conn_ctx_t *c, int faulted)
+static void finish_conn(conn_ctx_t *c, stream_rc rc)
 {
     pthread_mutex_lock(&g_tally_lock);
     g_total_conns++;
     g_total_faults += c->fault.fires;
     pthread_mutex_unlock(&g_tally_lock);
 
-    if (faulted) {
+    if (rc == STREAM_FAULT) {
         /* A fault must look like a real disconnection: no orderly ending, and
          * deliberately no drain. */
         shutdown(c->fd, SHUT_RDWR);
         close(c->fd);
-    } else {
-        graceful_close(c->fd);
+    } else if (graceful_close(c, rc == STREAM_DONE)) {
+        if (rc == STREAM_DONE)
+            session_destroy(&g_sessions, c->sid);
+    } else if (rc == STREAM_DONE) {
+        /* The connection died with data still on its way.  Keep the session so
+         * that the client can resume; if it never does, the reaper frees it. */
+        log_info("%s: session %016llx kept, the client did not confirm the end",
+                 c->peer, (unsigned long long)c->sid);
     }
     free(c);
 }
@@ -694,8 +726,7 @@ static void *worker_main(void *arg)
 {
     conn_ctx_t *c = arg;
     worker_enter();
-    int faulted = serve_conn(c);
-    finish_conn(c, faulted);
+    finish_conn(c, serve_conn(c));
     worker_leave();
     return NULL;
 }
@@ -848,8 +879,11 @@ int main(int argc, char **argv)
     log_info("fault summary: %llu connection(s) served, %llu fault(s) injected",
              (unsigned long long)g_total_conns, (unsigned long long)g_total_faults);
 
-    session_table_destroy(&g_sessions);
-    topic_table_free(&table);
+    /* A worker that outlived the grace period still uses both tables. */
+    if (left == 0) {
+        session_table_destroy(&g_sessions);
+        topic_table_free(&table);
+    }
     log_close();
     return rc == 0 ? 0 : 1;
 }
