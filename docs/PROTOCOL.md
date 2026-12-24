@@ -129,8 +129,13 @@ Client                                        Server
   |-- REQ_ACK(id, file_idx, offset) --------->|  every CHECKPOINT_INTERVAL (64 KiB)
   |                                           |  server: bytes_acked = offset
   |<-- RESP_CHECKPOINT(id, done, total) ------|  at each file boundary
-  |<-- RESP_DONE -----------------------------|  session destroyed
+  |<-- RESP_DONE -----------------------------|
+  |-- close --------------------------------->|  session destroyed
 ```
+
+The server deletes the session only when the client has closed after receiving
+everything. If the connection breaks before that, the session stays and the
+client can resume.
 
 ### 5.2 Resume flow - fault mid-file, then resume
 
@@ -354,6 +359,8 @@ to a single whole-session cursor.
 | session idle timeout  | 60 s                         | `--idle N` (server)                |
 | client max retries    | 500                          | `--retries N` (client)             |
 | retry backoff         | 10 ms x 2^n, capped at 500 ms| `--backoff N` (client)             |
+| client receive limit  | 30 s without data            | `--recv-timeout-ms N` (client)     |
+| wait for client close | 30 s without data            | compile-time (Case 2 server)       |
 
 Every tunable has a compiled-in default, so both mandatory invocations work
 exactly as specified with no extra arguments.

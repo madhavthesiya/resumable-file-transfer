@@ -158,7 +158,9 @@ if kill -0 "$CLI" 2>/dev/null; then ok "client still running after the server di
 else bad "client exited before the server was restarted"; fi
 sleep 0.3
 # Bring it back on the same port; the client must find it by itself.
-"$BIN/server" "$CRASH_PORT" "$ROOT" 0 --quiet > "$WORK/srv_restart.log" 2>&1 &
+# Same buffer sizes as before the crash: large segments into the client's 4 KiB
+# receive buffer make the transfer crawl.
+"$BIN/server" "$CRASH_PORT" "$ROOT" 0 --quiet --chunk 512 --sndbuf 4096 > "$WORK/srv_restart.log" 2>&1 &
 SRV_PID=$!
 wait_port "$CRASH_PORT" || bad "restarted server failed to listen"
 note "server restarted on the same port"
@@ -169,6 +171,46 @@ rec=$(result_field "$WORK/crash.out" reconnects)
 if [ "${rec:-0}" -ge 1 ]; then ok "recovery really happened ($rec reconnect(s))"
 else bad "reported 0 reconnects, so the crash path was not exercised"; fi
 note "attempts: $(result_field "$WORK/crash.out" attempts), reconnects: $rec"
+stop_server
+
+hdr "Case 1 - a retry leaves other files in the output directory alone"
+# The client deletes what the failed attempt wrote.  It used to delete every
+# regular file it found there, including ones it had never written.
+KEEP="$WORK/keep_root"
+mkdir -p "$KEEP/pets" "$WORK/keep/pets"
+head -c  40000 /dev/urandom > "$KEEP/pets/a.bin"
+head -c 200000 /dev/urandom > "$KEEP/pets/b.bin"
+echo "mine" > "$WORK/keep/pets/my_note.txt"
+PORT=$(free_port 30100)
+# With this seed the first attempt fails in b.bin and the second one succeeds.
+"$BIN/server" "$PORT" "$KEEP" 0.08 --quiet --seed 60 > "$WORK/srv_keep.log" 2>&1 &
+SRV_PID=$!
+wait_port "$PORT" || bad "server for the small topic failed to listen"
+"$BIN/client" 127.0.0.1 "$PORT" pets "$WORK/keep" --quiet > "$WORK/keep.out" 2> "$WORK/keep.err"
+check_eq "client exit status" "0" "$?"
+rec=$(result_field "$WORK/keep.out" reconnects)
+if [ "${rec:-0}" -ge 1 ]; then ok "at least one retry happened ($rec)"
+else bad "no retry happened, so nothing was tested"; fi
+check_eq "the unrelated file survived" "mine" "$(cat "$WORK/keep/pets/my_note.txt" 2>/dev/null)"
+rm -f "$WORK/keep/pets/my_note.txt"
+compare_trees "$KEEP/pets" "$WORK/keep/pets" "output next to an unrelated file"
+stop_server
+
+hdr "Case 1 - a server that freezes counts as a dropped connection"
+# A stopped process still has a live TCP connection: no FIN and no RST arrive,
+# so only a receive limit can notice it.
+start_server 0 --quiet || exit 1
+kill -STOP "$SRV_PID"
+timeout 30 "$BIN/client" 127.0.0.1 "$PORT" topic_gamma "$WORK/frozen" --quiet \
+    --recv-timeout-ms 300 > "$WORK/frozen.out" 2> "$WORK/frozen.err" &
+CLI=$!
+sleep 1
+kill -CONT "$SRV_PID"
+if wait "$CLI"; then ok "client finished after the server came back"
+else bad "client did not recover from a frozen server"; tail -5 "$WORK/frozen.err"; fi
+if grep -q "no data from the server for 300 ms" "$WORK/frozen.err"; then ok "the silence was noticed"
+else bad "the silence was not reported"; fi
+compare_trees "$ROOT/topic_gamma" "$WORK/frozen/topic_gamma" "output after a frozen server"
 stop_server
 
 hdr "Case 1 - the retry cap is honoured"

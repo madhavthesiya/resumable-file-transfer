@@ -12,15 +12,16 @@
  *
  *     attempt = 0
  *     repeat:
- *         empty out <output_dir>/<topic>/        <- nothing is retained
+ *         delete what the last attempt wrote     <- nothing is retained
  *         connect, send REQ_TOPIC, receive until RESP_DONE
  *         if the connection dropped: back off and try again
  *     until complete, or the retry cap is reached
  *
- * Emptying the directory is what makes this an honest Case 1 rather than an
- * accidental resume: the client must not benefit from bytes that arrived in a
- * previous attempt.  Every one of those bytes is then counted as redundant,
- * which is exactly the cost Case 2 is designed to remove.
+ * Deleting them is what makes this an honest Case 1 rather than an accidental
+ * resume: the client must not benefit from bytes that arrived in a previous
+ * attempt.  Every one of those bytes is then counted as redundant, which is
+ * exactly the cost Case 2 is designed to remove.  Files that were in the
+ * directory before this run are not ours, and are left alone.
  *
  * Retries are automatic - no manual step - and bounded: the backoff doubles
  * from 10 ms up to a 500 ms cap, and the attempt count is capped by --retries.
@@ -37,14 +38,12 @@
 #include "../common/netutil.h"
 #include "../common/protocol.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 static struct {
@@ -52,19 +51,21 @@ static struct {
     int         nodelay;
     unsigned    max_retries;
     unsigned    backoff_ms;
+    unsigned    recv_timeo_ms;
     const char *log_path;
     const char *csv_path;
     const char *label;
     int         quiet;
 } g_cfg = {
-    .rcvbuf      = 0,
-    .nodelay     = 1,
-    .max_retries = DEFAULT_MAX_RETRIES,
-    .backoff_ms  = DEFAULT_BACKOFF_MS_BASE,
-    .log_path    = NULL,
-    .csv_path    = NULL,
-    .label       = "",
-    .quiet       = 0,
+    .rcvbuf        = 0,
+    .nodelay       = 1,
+    .max_retries   = DEFAULT_MAX_RETRIES,
+    .backoff_ms    = DEFAULT_BACKOFF_MS_BASE,
+    .recv_timeo_ms = DEFAULT_RECV_TIMEO_MS,
+    .log_path      = NULL,
+    .csv_path      = NULL,
+    .label         = "",
+    .quiet         = 0,
 };
 
 /* How one attempt ended. */
@@ -93,29 +94,44 @@ typedef struct {
     uint32_t crc_run;
 } curfile_t;
 
-/* Delete every regular file in `dir`.  Case 1 retains nothing between
- * attempts, so each attempt starts from an empty directory. */
-static int clear_dir(const char *dir)
-{
-    DIR *d = opendir(dir);
-    if (!d)
-        return (errno == ENOENT) ? 0 : -1;
+/* Names of the files this run has written, so that a retry can delete exactly
+ * those and never a file that was in the directory before us. */
+static struct {
+    char (*names)[MAX_NAME_LEN];
+    size_t n, cap;
+} g_written;
 
-    struct dirent *e;
+/* Called before the file is opened.  Returns 0, or -1 if out of memory. */
+static int remember_written(const char *name)
+{
+    if (g_written.n == g_written.cap) {
+        size_t cap = g_written.cap ? g_written.cap * 2 : 64;
+        void *p = realloc(g_written.names, cap * sizeof *g_written.names);
+        if (!p)
+            return -1;
+        g_written.names = p;
+        g_written.cap   = cap;
+    }
+    snprintf(g_written.names[g_written.n++], MAX_NAME_LEN, "%s", name);
+    return 0;
+}
+
+/* Delete everything the last attempt wrote.  Case 1 retains nothing between
+ * attempts, so each attempt starts without any of it. */
+static int remove_written(const char *dir)
+{
     int rc = 0;
     char path[MAX_PATH_LEN];
-    while ((e = readdir(d)) != NULL) {
-        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+    for (size_t i = 0; i < g_written.n; i++) {
+        if ((size_t)snprintf(path, sizeof path, "%s/%s", dir, g_written.names[i])
+            >= sizeof path)
             continue;
-        if ((size_t)snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= sizeof path)
-            continue;
-        struct stat st;
-        if (stat(path, &st) == 0 && S_ISREG(st.st_mode) && unlink(path) < 0) {
+        if (unlink(path) < 0 && errno != ENOENT) {
             log_warn("cannot remove %s: %s", path, strerror(errno));
             rc = -1;
         }
     }
-    closedir(d);
+    g_written.n = 0;
     return rc;
 }
 
@@ -197,6 +213,12 @@ static attempt_rc one_attempt(int fd, const char *topic, const char *outdir,
             rc = ATT_DISCONNECT;
             break;
         }
+        if (r == IO_ERR && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            log_warn("no data from the server for %u ms; treating the connection "
+                     "as dropped", g_cfg.recv_timeo_ms);
+            rc = ATT_DISCONNECT;
+            break;
+        }
         if (r != IO_OK) {
             log_warn("reading a message header: %s", strerror(errno));
             rc = ATT_DISCONNECT;
@@ -257,6 +279,10 @@ static attempt_rc one_attempt(int fd, const char *topic, const char *outdir,
             if ((size_t)snprintf(path, sizeof path, "%s/%s", outdir, cur.name)
                 >= sizeof path) {
                 log_error("output path for %s is too long", cur.name);
+                break;
+            }
+            if (remember_written(cur.name) < 0) {
+                log_error("out of memory recording the output files");
                 break;
             }
             cur.fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -327,6 +353,7 @@ int main(int argc, char **argv)
         { "nodelay", OPT_INT,  &g_cfg.nodelay,     "1 to disable Nagle, 0 to leave it on (default 1)" },
         { "retries", OPT_UINT, &g_cfg.max_retries, "maximum reconnection attempts (default 500)" },
         { "backoff", OPT_UINT, &g_cfg.backoff_ms,  "initial backoff in ms, doubling to 500 (default 10)" },
+        { "recv-timeout-ms", OPT_UINT, &g_cfg.recv_timeo_ms, "treat this much silence from the server as a dropped connection (default 30000, 0 = never)" },
         { "log",     OPT_STR,  &g_cfg.log_path,    "also append logs to this file" },
         { "csv",     OPT_STR,  &g_cfg.csv_path,    "append a result row to this CSV" },
         { "label",   OPT_STR,  &g_cfg.label,       "tag copied into the CSV row" },
@@ -381,8 +408,8 @@ int main(int argc, char **argv)
         attempts++;
 
         /* Case 1 keeps no state: discard anything a previous attempt left. */
-        if (attempts > 1 && clear_dir(outdir) < 0)
-            log_warn("could not fully clear %s before retrying", outdir);
+        if (attempts > 1 && remove_written(outdir) < 0)
+            log_warn("could not remove every file of the last attempt from %s", outdir);
 
         int fd = net_connect(ip, port);
         if (fd < 0) {
@@ -394,6 +421,9 @@ int main(int argc, char **argv)
                 net_set_nodelay(fd, 1);
             if (g_cfg.rcvbuf > 0)
                 net_set_rcvbuf(fd, g_cfg.rcvbuf);
+            /* A server that freezes sends neither FIN nor RST, so without a limit
+             * this client would wait for ever. */
+            net_set_rcvtimeo(fd, (int)g_cfg.recv_timeo_ms);
 
             stats_t att;
             memset(&att, 0, sizeof att);

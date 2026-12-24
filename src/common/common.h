@@ -43,6 +43,7 @@
 #define DEFAULT_BACKOFF_MS_MAX      500     /* ... capped here                */
 #define DEFAULT_LISTEN_BACKLOG      128
 #define DEFAULT_HANDSHAKE_TIMEO_MS 5000     /* first message on a new socket  */
+#define DEFAULT_RECV_TIMEO_MS     30000     /* client: silence = a lost server */
 
 /* ---- small helpers ------------------------------------------------------- */
 

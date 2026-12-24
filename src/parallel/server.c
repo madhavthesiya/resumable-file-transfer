@@ -64,6 +64,10 @@
  * length plus a topic name. */
 #define FIRST_MSG_CAP (2 + MAX_KEY_LEN)
 
+/* Smallest body the output buffer must hold: a RESP_FILE_LIST with one entry
+ * whose name has the maximum length.  MAX_NAME_LEN counts the NUL. */
+#define MIN_OUT_BODY (4 + 2 + (MAX_NAME_LEN - 1) + 8 + 4)
+
 static struct {
     unsigned    chunk_size;
     unsigned    idle_sec;
@@ -780,7 +784,13 @@ static int ec_adopt(owner_ctx_t *ctx, int fd, uint32_t conn_index)
     c->fd         = fd;
     c->conn_index = conn_index;
     c->ffd        = -1;
-    c->out_cap    = MSG_HEADER_SIZE + SZ_RANGE_CHUNK_PFX + g_cfg.chunk_size;
+    /* The buffer also carries control messages, so it cannot be sized by
+     * --chunk alone: one file-list entry with a long name must always fit, or
+     * the list would never advance. */
+    size_t body = SZ_RANGE_CHUNK_PFX + (size_t)g_cfg.chunk_size;
+    if (body < MIN_OUT_BODY)
+        body = MIN_OUT_BODY;
+    c->out_cap    = MSG_HEADER_SIZE + body;
     c->out        = malloc(c->out_cap);
     if (!c->out) {
         log_error("out of memory adopting conn %u", conn_index);

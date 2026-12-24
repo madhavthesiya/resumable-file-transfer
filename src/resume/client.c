@@ -60,6 +60,7 @@ static struct {
     unsigned    ckpt_interval;
     unsigned    max_retries;
     unsigned    backoff_ms;
+    unsigned    recv_timeo_ms;
     int         do_fsync;
     const char *log_path;
     const char *csv_path;
@@ -71,6 +72,7 @@ static struct {
     .ckpt_interval = DEFAULT_CKPT_INTERVAL,
     .max_retries   = DEFAULT_MAX_RETRIES,
     .backoff_ms    = DEFAULT_BACKOFF_MS_BASE,
+    .recv_timeo_ms = DEFAULT_RECV_TIMEO_MS,
     .do_fsync      = 0,
     .log_path      = NULL,
     .csv_path      = NULL,
@@ -328,6 +330,12 @@ static attempt_rc one_attempt(att_ctx_t *a, const checkpoint_t *cp)
             rc = ATT_DISCONNECT;
             break;
         }
+        if (r == IO_ERR && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            log_warn("no data from the server for %u ms; treating the connection "
+                     "as dropped", g_cfg.recv_timeo_ms);
+            rc = ATT_DISCONNECT;
+            break;
+        }
         if (r != IO_OK) {
             log_warn("reading a message header: %s", strerror(errno));
             rc = ATT_DISCONNECT;
@@ -534,6 +542,7 @@ int main(int argc, char **argv)
         { "ckpt",    OPT_UINT, &g_cfg.ckpt_interval, "checkpoint every N bytes (default 65536)" },
         { "retries", OPT_UINT, &g_cfg.max_retries,   "maximum reconnection attempts (default 500)" },
         { "backoff", OPT_UINT, &g_cfg.backoff_ms,    "initial backoff in ms, doubling to 500 (default 10)" },
+        { "recv-timeout-ms", OPT_UINT, &g_cfg.recv_timeo_ms, "treat this much silence from the server as a dropped connection (default 30000, 0 = never)" },
         { "fsync",   OPT_INT,  &g_cfg.do_fsync,      "1 to fsync each checkpoint record; file data is not synced (default 0)" },
         { "log",     OPT_STR,  &g_cfg.log_path,      "also append logs to this file" },
         { "csv",     OPT_STR,  &g_cfg.csv_path,      "append a result row to this CSV" },
@@ -611,6 +620,9 @@ int main(int argc, char **argv)
                 net_set_nodelay(fd, 1);
             if (g_cfg.rcvbuf > 0)
                 net_set_rcvbuf(fd, g_cfg.rcvbuf);
+            /* A server that freezes sends neither FIN nor RST, so without a limit
+             * this client would wait for ever. */
+            net_set_rcvtimeo(fd, (int)g_cfg.recv_timeo_ms);
 
             att_ctx_t a;
             memset(&a, 0, sizeof a);
@@ -674,6 +686,11 @@ int main(int argc, char **argv)
             rejects++;
             checkpoint_remove(outdir);
             have_cp = 0;
+            /* Every file is fetched again, so files finished before this point
+             * must not be counted twice.  payload_rx stays: those bytes really
+             * were received, and are now redundant. */
+            tot.files_done = tot.crc_ok = tot.crc_fail = 0;
+            tot.useful_bytes = 0;
             if (rejects > 3) {
                 log_error("the server refused to resume %u times; giving up", rejects);
                 break;

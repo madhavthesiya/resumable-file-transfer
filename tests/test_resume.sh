@@ -308,6 +308,139 @@ if [ -f "$WORK/badsrv/big/.checkpoint" ]; then bad "the failed run left a checkp
 else ok "the failed run left no checkpoint behind"; fi
 stop_server
 
+hdr "Case 2 - a topic name with a space can resume"
+# The name was written whole but read back with %s, which stops at a space, so
+# the checkpoint of such a topic was always rejected and all progress lost.
+SPR="$WORK/spaced_root"
+mkdir -p "$SPR/my  pets"
+head -c  40000 /dev/urandom > "$SPR/my  pets/a.bin"
+head -c 200000 /dev/urandom > "$SPR/my  pets/b.bin"
+serve_tree "$SPR" 0.08 --quiet --seed 60 || exit 1
+caught=0
+for try in $(seq 1 20); do
+    rm -rf "$WORK/spaced"
+    "$BIN/client" 127.0.0.1 "$PORT" "my  pets" "$WORK/spaced" --quiet --retries 0 >/dev/null 2>&1
+    if grep -q '^file_idx=1$' "$WORK/spaced/my  pets/.checkpoint" 2>/dev/null; then caught=1; break; fi
+done
+check_eq "a transfer stopped after its first file" "1" "$caught"
+"$BIN/client" 127.0.0.1 "$PORT" "my  pets" "$WORK/spaced" --quiet > "$WORK/spaced.out" 2> "$WORK/spaced.err"
+check_eq "the next run succeeds" "ok" "$(result_field "$WORK/spaced.out" status)"
+check_eq "its checkpoint was accepted" "0" "$(grep -c malformed "$WORK/spaced.err")"
+got=$(result_field "$WORK/spaced.out" useful_bytes)
+if [ "${got:-240000}" -lt 240000 ]; then ok "it resumed: only $got of 240000 bytes were still missing"
+else bad "it started again from zero ($got bytes)"; fi
+compare_trees "$SPR/my  pets" "$WORK/spaced/my  pets" "output of a topic with spaces"
+stop_server
+
+hdr "Case 2 - counters are right after a server restart"
+# A new server does not know the session, so the topic is fetched again.  Files
+# finished before the restart used to be counted twice, which hid the waste.
+start_server 0 --quiet --chunk 512 --sndbuf 4096 || exit 1
+RPORT=$PORT
+"$BIN/client" 127.0.0.1 "$RPORT" topic_beta "$WORK/srvrestart" --quiet --rcvbuf 4096 \
+    > "$WORK/srvrestart.out" 2> "$WORK/srvrestart.err" &
+CLI=$!
+mid=0
+for i in $(seq 1 500); do
+    idx=$(sed -n 's/^file_idx=//p' "$WORK/srvrestart/topic_beta/.checkpoint" 2>/dev/null)
+    [ "${idx:-0}" -ge 3 ] && { mid=1; break; }
+    kill -0 "$CLI" 2>/dev/null || break
+    sleep 0.01
+done
+check_eq "the client had finished some files" "1" "$mid"
+kill -9 "$SRV_PID" 2>/dev/null; wait "$SRV_PID" 2>/dev/null
+"$BIN/server" "$RPORT" "$ROOT" 0 --quiet --chunk 512 --sndbuf 4096 > "$WORK/srv_again.log" 2>&1 &
+SRV_PID=$!
+wait_port "$RPORT" || bad "restarted server failed to listen"
+wait "$CLI"
+check_eq "client exit status" "0" "$?"
+check_eq "the resume was refused once" "1" "$(grep -c 'refused the resume' "$WORK/srvrestart.err")"
+check_eq "each file is counted once" "$NF" "$(result_field "$WORK/srvrestart.out" files)"
+size=$(find "$ROOT/topic_beta" -type f -printf '%s\n' | awk '{s+=$1} END {print s}')
+check_eq "useful bytes equal the topic size" "$size" "$(result_field "$WORK/srvrestart.out" useful_bytes)"
+red=$(result_field "$WORK/srvrestart.out" redundant_bytes)
+if [ "${red:-0}" -gt 0 ]; then ok "the repeated bytes are reported as redundant ($red)"
+else bad "the repeated bytes were hidden"; fi
+compare_trees "$ROOT/topic_beta" "$WORK/srvrestart/topic_beta" "output after a server restart"
+stop_server
+
+hdr "Case 2 - a server that freezes counts as a dropped connection"
+# A stopped process still has a live TCP connection: no FIN and no RST arrive,
+# so only a receive limit can notice it.  Small buffers keep it mid-transfer.
+start_server 0 --quiet --chunk 512 --sndbuf 4096 || exit 1
+timeout 60 "$BIN/client" 127.0.0.1 "$PORT" topic_beta "$WORK/frozen" --quiet --rcvbuf 4096 \
+    --recv-timeout-ms 300 > "$WORK/frozen.out" 2> "$WORK/frozen.err" &
+CLI=$!
+until [ -f "$WORK/frozen/topic_beta/.checkpoint" ] || ! kill -0 "$CLI" 2>/dev/null; do :; done
+kill -STOP "$SRV_PID"
+sleep 1
+kill -CONT "$SRV_PID"
+if wait "$CLI"; then ok "client finished after the server came back"
+else bad "client did not recover from a frozen server"; tail -5 "$WORK/frozen.err"; fi
+if grep -q "no data from the server for 300 ms" "$WORK/frozen.err"; then ok "the silence was noticed"
+else bad "the silence was not reported"; fi
+rec=$(result_field "$WORK/frozen.out" reconnects)
+if [ "${rec:-0}" -ge 1 ]; then ok "it reconnected and resumed ($rec reconnect(s))"
+else bad "it never reconnected"; fi
+compare_trees "$ROOT/topic_beta" "$WORK/frozen/topic_beta" "output after a frozen server"
+stop_server
+
+hdr "Case 2 - a slow client gets all its data, and keeps its session until then"
+# The whole topic fits into the socket buffers, so the server is done sending
+# long before this client has read it.  The server used to close after 500 ms
+# of silence and forget the session: the next ACK was answered with a reset, the
+# buffered data was lost, and a resume was refused.
+SLOW="$WORK/slow_root"; mkdir -p "$SLOW/slow"
+head -c 100000 /dev/urandom > "$SLOW/slow/a.bin"
+serve_tree "$SLOW" 0 --quiet --sndbuf 400000 || exit 1
+got=$(python3 - "$PORT" <<'PY'
+import socket, struct, sys, time
+port = int(sys.argv[1])
+def exact(s, n):
+    b = b""
+    while len(b) < n:
+        k = s.recv(n - len(b))
+        if not k: raise EOFError
+        b += k
+    return b
+def msg(s):
+    t, _, n = struct.unpack(">BBI", exact(s, 6)); return t, exact(s, n)
+def start(rcvbuf=0):
+    s = socket.socket(); s.settimeout(5)
+    if rcvbuf: s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+    s.connect(("127.0.0.1", port))
+    s.sendall(struct.pack(">BBIH", 0x10, 0, 6, 4) + b"slow"); return s, msg(s)[1][:8]
+def ack(sid): return struct.pack(">BBI", 0x15, 0, 20) + sid + struct.pack(">IQ", 0, 16384)
+# 1. Two pauses longer than the old limit, with an ACK after each.
+s, sid = start(); data = 0; end = "reset"
+try:
+    for _ in range(2):
+        time.sleep(0.8); s.sendall(ack(sid))
+    time.sleep(0.2)
+    while True:
+        t, p = msg(s)
+        if t == 0x04: data += len(p)
+        if t == 0x05: end = "done"; break
+except (OSError, EOFError): pass
+s.close()
+def resume(sid):
+    time.sleep(0.3)
+    s = socket.create_connection(("127.0.0.1", port)); s.settimeout(5)
+    s.sendall(struct.pack(">BBI", 0x12, 0, 20) + sid + struct.pack(">IQ", 0, 16384))
+    idx = struct.unpack(">QIQ", msg(s)[1])[1]
+    return "refused" if idx == 0xffffffff else "resumed"
+# 2. Drop the connection with everything still unread, then resume.
+s, sid = start(); time.sleep(0.8); s.close(); r2 = resume(sid)
+# 3. Say goodbye (FIN) while most of the data has not even arrived, then resume.
+k, sid = start(4096); time.sleep(0.8); k.shutdown(socket.SHUT_WR); r3 = resume(sid)
+print("%s %d,%s,%s" % (end, data, r2, r3))
+PY
+)
+check_eq "a slow reader receives everything" "done 100000" "$(echo "$got" | cut -d, -f1)"
+check_eq "a client that dropped with unread data can resume" "resumed" "$(echo "$got" | cut -d, -f2)"
+check_eq "a client that closed before the data arrived can resume" "resumed" "$(echo "$got" | cut -d, -f3)"
+stop_server
+
 hdr "Case 2 - a connection that sends no request is dropped"
 start_server 0 --quiet --first-msg-ms 500 || exit 1
 took=$(python3 - "$PORT" <<'PY'
