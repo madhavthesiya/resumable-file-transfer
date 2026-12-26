@@ -33,6 +33,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://youtu.be/OrVb5daHLWg"><img src="docs/demo/preview.gif" alt="The same 1,200-file folder sent twice with the same chance of a break. Starting over, the client receives 250 MB. Resuming, it receives 28 MB. The folder is 28 MB." width="100%"></a><br>
+  <a href="https://youtu.be/OrVb5daHLWg"><strong>Watch the 75-second demo</strong></a> &nbsp;·&nbsp; <a href="https://youtu.be/Nev4J_OYEPs">Full version, 2 minutes</a>
+</p>
+
 The project set out to compare restarting a broken transfer against resuming it. The more
 durable result was about **measurement**: two of the benchmarks, run on one machine and then
 over Wi-Fi, gave very different answers, wrong in opposite directions.
